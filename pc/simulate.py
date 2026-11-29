@@ -11,7 +11,7 @@ import time
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
-from core import LABELS, PHASES, load
+from core import load, snapshot
 
 HERE = Path(__file__).resolve().parent
 UINT32_MAX = (1 << 32) - 1
@@ -24,6 +24,7 @@ class Bench:
         if not self.core.bench_init(self.boot):
             raise RuntimeError("Invalid bench ADC profile")
         self.started = time.monotonic_ns()
+        self.slot_count = len(self.snapshot()["slots"])
         self.tick()
 
     def now(self):
@@ -31,30 +32,13 @@ class Bench:
 
     def tick(self):
         now = self.now()
-        for index in range(len(LABELS)):
+        for index in range(self.slot_count):
             wave = math.sin(now / 6100 + index * 1.3)
             self.core.bench_tick(index, now, round(2210 + index * 42 + 95 * wave),
                                  round(4800 + 210 * wave))
 
     def snapshot(self):
-        now = self.now()
-        slots = []
-        for i, name in enumerate(LABELS):
-            s = self.core.mo_slot(i).contents
-            slots.append(dict(name=name, generation=s.generation, present=bool(s.present),
-                              status=self.core.bench_status(i).decode("ascii"),
-                              fresh=self.core.mo_read(self.boot, i, s.generation, now) == 0,
-                              tip=s.tip, distance_mm=s.distance if s.has_sample and s.tip == 2 else None,
-                              temp_centi=s.temp if s.has_sample and s.tip == 1 else None,
-                              humidity_centi=s.humidity if s.has_sample and s.tip == 1 else None))
-        c = self.core.mo_course().contents
-        field = "distance_mm" if c.tip == 2 else "temp_centi"
-        samples = [{"ms": c.times[i], field: c.values[i]} for i in range(c.count)]
-        bus_fault = self.core.bench_bus_fault()
-        return dict(boot=f"{self.boot:016x}", bus_ready=not bus_fault, bus_fault=bus_fault, slots=slots,
-                    course=dict(run=c.run, phase=PHASES[c.phase], slot=c.slot, goal=10, samples=samples,
-                                tip=c.tip, events=c.events, timer_paused=bool(c.paused),
-                                elapsed_ms=self.core.mo_elapsed_ms(now)))
+        return snapshot(self.core, self.now())
 
     def action(self, path, query):
         def number(name, pattern, limit, base=10):
@@ -73,14 +57,14 @@ class Bench:
             self.core.bench_upstream_lines(number("mode", "[0-2]", 2))
             self.tick()
             return 0
-        idx = number("slot", r"[0-9]", len(LABELS) - 1)
+        idx = number("slot", r"[0-9]", self.slot_count - 1)
         gen = number("gen", r"[0-9]{1,10}", UINT32_MAX)
         now = self.now()
         if path in ("/sim/presence", "/sim/distance", "/sim/fault", "/sim/branch"):
-            slot = self.core.mo_slot(idx).contents
             if boot != self.boot:
                 return 2
-            if gen != slot.generation:
+            slot = self.snapshot()["slots"][idx]
+            if gen != slot["generation"]:
                 return 3
             if path == "/sim/presence":
                 if number("present", "[01]", 1):
@@ -91,7 +75,7 @@ class Bench:
             elif path == "/sim/branch":
                 self.core.bench_branch_lines(idx, number("mode", "[0-2]", 2))
             elif path == "/sim/distance":
-                if slot.tip != 2:
+                if slot["tip"] != 2:
                     return 9
                 self.core.bench_distance(idx, number("mm", r"[0-9]{1,5}", 32767))
             else:

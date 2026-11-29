@@ -1,4 +1,5 @@
 #include "slot_observation.h"
+#include "device_state.h"
 #include "limb_scan.h"
 #include "r01/tip_profile.h"
 #include "vl53l1x_fixture.h"
@@ -25,7 +26,7 @@ static uint32_t session_counter;
 static limb_scan scan;
 static int selected;
 static unsigned upstream_lines_low;
-static bool bus_fault;
+static bool bus_ready, bus_fault;
 
 static bool bus_blocked(void)
 {
@@ -164,6 +165,7 @@ bool bench_init(uint64_t boot)
     selected = -1;
     upstream_lines_low = 0;
     bus_fault = false;
+    bus_ready = false;
     scan = (limb_scan){0};
     mo_init(boot);
     for (unsigned i = 0; i < MO_SLOT_COUNT; i++) {
@@ -215,11 +217,6 @@ void bench_upstream_lines(unsigned mask)
     upstream_lines_low = mask;
 }
 
-bool bench_bus_fault(void)
-{
-    return bus_fault;
-}
-
 void bench_tick(unsigned slot, uint64_t now, int temp, int humidity)
 {
     bench_slot *s = &slots[slot];
@@ -232,16 +229,20 @@ void bench_tick(unsigned slot, uint64_t now, int temp, int humidity)
     limb_poll_result poll;
     enum scan_event event = limb_scan_slot(&scan, &io, slot, now, &poll);
     if (event == SCAN_BUS_DOWN) {
+        bus_ready = false;
         bus_fault = true;
         mo_observe_bus_fault(now, status);
     } else if (event == SCAN_OBSERVED) {
+        bus_ready = true;
         bus_fault = false;
         status[slot] = poll.result;
         mo_observe_slot(bench_boot, slot, now, &poll);
     }
 }
 
-const char *bench_status(unsigned slot)
+bool bench_snapshot_json(uint64_t now, state_write_fn write, void *ctx)
 {
-    return mo_link_name(status[slot]);
+    device_snapshot state;
+    device_state_capture(&state, bench_boot, now, bus_ready, bus_fault, status);
+    return device_state_write(&state, false, write, ctx);
 }

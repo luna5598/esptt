@@ -1,16 +1,6 @@
 #pragma once
 
-#include "limb_reader.h"
-#include "moban_core.h"
-
-typedef struct {
-    uint64_t boot, now;
-    mo_slot_view slots[MO_SLOT_COUNT];
-    enum limb_result status[MO_SLOT_COUNT];
-    mo_course_view course;
-    uint64_t elapsed_ms;
-    bool bus_ready, bus_fault;
-} device_snapshot;
+#include "device_state.h"
 
 void device_init(void);
 void device_bus_fault(void);

@@ -8,6 +8,7 @@
 #include "agent_sensors.h"
 #include <stdio.h>
 #include "runtime.h"
+#include "web_state.h"
 #include "cJSON.h"
 #include "claw_cap.h"
 #include "esp_event.h"
@@ -17,6 +18,11 @@
 #include "esp_netif.h"
 
 esp_err_t agent_web_ask(httpd_req_t *req);
+
+bool agent_network_configured(void)
+{
+    return true;
+}
 
 bool agent_network_online(void)
 {
@@ -160,6 +166,22 @@ static void check_http_question(const example *e)
     esp_http_client_cleanup(client);
 }
 
+static void check_state_response(void)
+{
+    esp_http_client_config_t cfg = {.url="http://127.0.0.1:18181/api/state", .timeout_ms=10000};
+    esp_http_client_handle_t client = esp_http_client_init(&cfg);
+    assert(client);
+    ESP_ERROR_CHECK(esp_http_client_open(client, 0));
+    assert(esp_http_client_fetch_headers(client) >= 0);
+    assert(esp_http_client_get_status_code(client) == 200);
+    char body[2048];
+    int n = esp_http_client_read_response(client, body, sizeof(body) - 1);
+    assert(n > 0 && (size_t)n < sizeof(body) - 1 && esp_http_client_is_complete_data_received(client));
+    body[n] = 0;
+    printf("MOBAN_STATE_JSON %s\n", body);
+    esp_http_client_cleanup(client);
+}
+
 void app_main(void)
 {
     ESP_ERROR_CHECK(esp_netif_init());
@@ -171,6 +193,8 @@ void app_main(void)
     const httpd_uri_t route = {.uri="/v1/chat/completions", .method=HTTP_POST, .handler=model_reply};
     ESP_ERROR_CHECK(httpd_start(&server, &cfg));
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &route));
+    const httpd_uri_t get_state = {.uri="/api/state", .method=HTTP_GET, .handler=web_send_state};
+    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &get_state));
     const httpd_uri_t ask = {.uri="/api/ask", .method=HTTP_POST, .handler=agent_web_ask};
     ESP_ERROR_CHECK(httpd_register_uri_handler(server, &ask));
     ESP_ERROR_CHECK(agent_init("http://127.0.0.1:18181/v1", "fixture", "fixture"));
@@ -204,6 +228,7 @@ void app_main(void)
     state.bus_ready = true;
     check_read("read_distance", "{\"slot\":2}", "ok", true);
     check_read("read_temperature", "{\"slot\":2}", "unsupported", false);
+    check_state_response();
     check_http_question(&distance);
     check_http_question(&empty);
     ++state.now;

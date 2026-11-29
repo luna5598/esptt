@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 import unittest
+from state_contract import check as check_state_contract
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener
@@ -49,6 +50,11 @@ class TemperatureLab(unittest.TestCase):
                 return state
             self.assertLess(time.monotonic(), deadline, state)
             time.sleep(0.05)
+
+    def test_state_contract(self):
+        self.wait_slot(0, lambda s: s["fresh"])
+        state = self.wait_slot(2, lambda s: s["fresh"])
+        check_state_contract(state, agent_enabled=False)
 
     def test_distance_lesson_with_local_inputs(self):
         state = self.wait_slot(2, lambda s: s["fresh"])
