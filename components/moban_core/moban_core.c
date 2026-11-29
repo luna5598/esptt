@@ -1,16 +1,14 @@
-#include "moban_core.h"
+#include "course_rules.h"
 #include <string.h>
 
 static uint64_t current_boot;
 static mo_slot_view slots[MO_SLOT_COUNT];
 static mo_course_view course;
-static bool holding, latched;
-static uint64_t near_since;
-enum { NEAR_MIN_MM = 60, NEAR_MAX_MM = 120, REARM_MM = 180, HOLD_MS = 500 };
+static mo_distance_gesture gesture;
 
 void mo_init(uint64_t boot_id)
 {
-    holding = latched = false;
+    gesture = (mo_distance_gesture){0};
     current_boot = boot_id;
     memset(slots, 0, sizeof(slots));
     memset(&course, 0, sizeof(course));
@@ -28,9 +26,7 @@ const mo_course_view *mo_course(void)
 
 uint64_t mo_elapsed_ms(uint64_t now)
 {
-    if (course.tip == MO_RANGEFINDER && course.phase == MO_RUNNING &&
-        !course.timer_paused && now >= course.timer_since_ms)
-        return course.elapsed_ms + (now - course.timer_since_ms);
+    if (course.tip == MO_RANGEFINDER) return mo_distance_elapsed(&course, now);
     return course.elapsed_ms;
 }
 
@@ -53,7 +49,7 @@ int mo_set_tip(uint32_t slot, enum mo_tip tip, uint64_t now)
     if (course.phase == MO_RUNNING && course.slot == slot) {
         course.elapsed_ms = mo_elapsed_ms(now);
         course.phase = MO_WAITING;
-        holding = latched = false;
+        gesture = (mo_distance_gesture){0};
     }
     return MO_OK;
 }
@@ -64,6 +60,12 @@ static int check_target(uint64_t boot, uint32_t slot, uint32_t generation)
     if (slot >= MO_SLOT_COUNT) return MO_BAD_SLOT;
     if (slots[slot].generation != generation) return MO_OLD_TARGET;
     return slots[slot].present ? MO_OK : MO_EMPTY;
+}
+
+static bool course_accepts_sample(uint32_t slot, uint32_t generation, enum mo_tip tip, uint64_t now)
+{
+    return course.phase == MO_RUNNING && course.slot == slot && course.tip == (uint32_t)tip &&
+           course.generation == generation && now >= course.timer_since_ms;
 }
 
 int mo_sample(uint64_t boot, uint32_t slot, uint32_t generation, uint64_t now,
@@ -80,15 +82,8 @@ int mo_sample(uint64_t boot, uint32_t slot, uint32_t generation, uint64_t now,
     s->humidity_centi = humidity;
     s->sampled_ms = now;
     s->sample_count++;
-    if (course.phase == MO_RUNNING && course.slot == slot &&
-        course.generation == generation && course.tip == MO_THERMOMETER && now >= course.timer_since_ms) {
-        uint32_t n = course.count;
-        if (n > 0 && (now <= course.time_ms[n - 1] || now - course.time_ms[n - 1] < 1000u)) return MO_OK;
-        course.temp_centi[n] = temp;
-        course.time_ms[n] = now;
-        course.count++;
-        if (course.count == MO_GOAL) course.phase = MO_DONE;
-    }
+    if (course_accepts_sample(slot, generation, MO_THERMOMETER, now))
+        mo_temperature_record(&course, now, temp);
     return MO_OK;
 }
 
@@ -106,36 +101,15 @@ int mo_distance_sample(uint64_t boot, uint32_t slot, uint32_t generation, uint64
     s->distance_mm = mm;
     s->sampled_ms = now;
     s->sample_count++;
-    if (course.phase != MO_RUNNING || course.tip != MO_RANGEFINDER || course.slot != slot ||
-        course.generation != generation || now < course.timer_since_ms) return MO_OK;
-    if (!consecutive || mm < NEAR_MIN_MM || mm > NEAR_MAX_MM) holding = false;
-    if (mm > REARM_MM) latched = false;
-    if (latched || mm < NEAR_MIN_MM || mm > NEAR_MAX_MM) return MO_OK;
-    if (!holding) {
-        near_since = now;
-        holding = true;
-    }
-    if (now - near_since < HOLD_MS) return MO_OK;
-    holding = false;
-    latched = true;
-    course.elapsed_ms = mo_elapsed_ms(now);
-    course.timer_paused = !course.timer_paused;
-    course.timer_since_ms = now;
-    if (course.count == MO_GOAL) {
-        memmove(course.distance_mm, course.distance_mm + 1, (MO_GOAL-1) * sizeof(course.distance_mm[0]));
-        memmove(course.time_ms, course.time_ms + 1, (MO_GOAL-1) * sizeof(course.time_ms[0]));
-        course.count--;
-    }
-    course.distance_mm[course.count] = mm;
-    course.time_ms[course.count++] = now;
-    if (course.events < UINT32_MAX) course.events++;
+    if (course_accepts_sample(slot, generation, MO_RANGEFINDER, now))
+        mo_distance_record(&course, &gesture, now, mm, consecutive);
     return MO_OK;
 }
 
 void mo_invalidate(uint32_t slot)
 {
     if (slot < MO_SLOT_COUNT) slots[slot].has_sample = 0;
-    if (course.slot == slot) holding = false;
+    if (course.slot == slot) gesture.holding = false;
 }
 
 uint32_t mo_max_sample_age(enum mo_tip tip)
@@ -227,7 +201,7 @@ int mo_dispatch(enum mo_action action, uint64_t boot, uint32_t slot, uint32_t ge
     if (course.phase == MO_RUNNING || course.phase == MO_WAITING) return MO_WRONG_PHASE;
     enum mo_tip tip = action == MO_START_TEMP ? MO_THERMOMETER : MO_RANGEFINDER;
     if (slots[slot].tip != (uint32_t)tip) return MO_WRONG_TIP;
-    holding = latched = false;
+    gesture = (mo_distance_gesture){0};
     if (expected_run == UINT32_MAX) return MO_RANGE;
     course = (mo_course_view){ .run_id = expected_run + 1, .phase = MO_RUNNING,
                                .slot = slot, .generation = generation, .tip = tip, .timer_since_ms = now };

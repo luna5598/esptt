@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 import unittest
+from state_contract import check as check_state_contract
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener
@@ -49,6 +50,11 @@ class TemperatureLab(unittest.TestCase):
                 return state
             self.assertLess(time.monotonic(), deadline, state)
             time.sleep(0.05)
+
+    def test_state_contract(self):
+        self.wait_slot(0, lambda s: s["fresh"])
+        state = self.wait_slot(2, lambda s: s["fresh"])
+        check_state_contract(state, agent_enabled=False)
 
     def test_distance_lesson_with_local_inputs(self):
         state = self.wait_slot(2, lambda s: s["fresh"])
@@ -212,6 +218,44 @@ class TemperatureLab(unittest.TestCase):
         self.assertEqual((course["phase"], len(course["samples"])), ("done", 10))
         stamps = [s["ms"] for s in course["samples"]]
         self.assertTrue(all(b - a >= 1000 for a, b in zip(stamps, stamps[1:])))
+
+
+class LongOutage(unittest.TestCase):
+    def test_range_stream_restarts_after_half_a_sequence_space(self):
+        sys.path.insert(0, str(ROOT / "pc"))
+        self.addCleanup(sys.path.pop, 0)
+        from simulate import Bench
+
+        for body in (False, True):
+            with self.subTest(body=body):
+                bench = Bench()
+                now = 0
+                bench.now = lambda: now
+
+                def advance(duration):
+                    nonlocal now
+                    for _ in range(duration // 10):
+                        now += 10
+                        for slot in range(4):
+                            bench.core.bench_tick(slot, now, 2300, 5000)
+
+                advance(2000)
+                self.assertEqual(bench.snapshot()["slots"][2]["distance_mm"], 300)
+                hold = (bench.core.bench_upstream_lines if body else
+                        lambda mode: bench.core.bench_branch_lines(2, mode))
+                hold(2)
+                advance(48 * 60 * 1000)
+                state = bench.snapshot()
+                self.assertEqual(state["bus_fault"], body)
+                self.assertFalse(state["slots"][2]["fresh"])
+                self.assertEqual(state["slots"][0]["fresh"], not body)
+                bench.core.bench_distance(2, 410)
+                hold(0)
+                advance(2000)
+                state = bench.snapshot()
+                self.assertFalse(state["bus_fault"])
+                self.assertTrue(state["slots"][2]["fresh"])
+                self.assertEqual(state["slots"][2]["distance_mm"], 410)
 
 
 if __name__ == "__main__":

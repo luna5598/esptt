@@ -43,16 +43,7 @@ void device_observe(unsigned slot, const limb_poll_result *poll)
 void device_snapshot_read(device_snapshot *out)
 {
     xSemaphoreTake(lock, portMAX_DELAY);
-    out->boot = boot;
-    out->now = now_ms();
-    out->bus_ready = bus_ready;
-    out->bus_fault = bus_fault;
-    out->course = *mo_course();
-    out->elapsed_ms = mo_elapsed_ms(out->now);
-    for (unsigned i = 0; i < MO_SLOT_COUNT; i++) {
-        out->slots[i] = *mo_slot(i);
-        out->status[i] = status[i];
-    }
+    device_state_capture(out, boot, now_ms(), bus_ready, bus_fault, status);
     xSemaphoreGive(lock);
 }
 

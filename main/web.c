@@ -6,67 +6,17 @@
 #include <string.h>
 #include "esp_http_server.h"
 #include "runtime.h"
-#include "slot_observation.h"
-#include "agent_network.h"
+#include "web_state.h"
 #include "esp_netif.h"
 #include "lwip/sockets.h"
 
 esp_err_t agent_web_ask(httpd_req_t *req);
 
 extern const char page_start[] asm("_binary_index_html_start");
-static const char *const slot_names[] = {"左手","右手","左脚","右脚"};
-static const char *const phases[] = {"idle","running","waiting","done","stopped"};
-
 static esp_err_t index_page(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     return httpd_resp_sendstr(req, page_start);
-}
-
-static esp_err_t send_state(httpd_req_t *req)
-{
-    device_snapshot s;
-    device_snapshot_read(&s);
-    char part[320];
-    httpd_resp_set_type(req, "application/json");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    snprintf(part,sizeof(part),"{\"boot\":\"%016" PRIx64 "\",\"bus_ready\":%s,\"bus_fault\":%s,\"agent_enabled\":%s,\"slots\":[",
-             s.boot,s.bus_ready?"true":"false",s.bus_fault?"true":"false",agent_network_configured()?"true":"false");
-    if (httpd_resp_sendstr_chunk(req,part)!=ESP_OK) return ESP_FAIL;
-    for (unsigned i=0;i<MO_SLOT_COUNT;i++) {
-        const mo_slot_view *v=&s.slots[i];
-        bool fresh=mo_sample_fresh(v, s.now);
-        char temp[16]="null", humidity[16]="null", distance[16]="null";
-        if (v->has_sample && v->tip == MO_THERMOMETER) {
-            snprintf(temp,sizeof(temp),"%" PRId32,v->temp_centi);
-            snprintf(humidity,sizeof(humidity),"%" PRIu32,v->humidity_centi);
-        } else if (v->has_sample && v->tip == MO_RANGEFINDER) {
-            snprintf(distance,sizeof(distance),"%" PRId32,v->distance_mm);
-        }
-        snprintf(part,sizeof(part),
-                 "%s{\"name\":\"%s\",\"generation\":%" PRIu32 ",\"status\":\"%s\","
-                 "\"present\":%s,\"fresh\":%s,\"tip\":%" PRIu32 ",\"temp_centi\":%s,"
-                 "\"humidity_centi\":%s,\"distance_mm\":%s}",
-                 i?",":"",slot_names[i],v->generation,mo_link_name(s.status[i]),
-                 v->present?"true":"false",fresh?"true":"false",v->tip,temp,humidity,distance);
-        if (httpd_resp_sendstr_chunk(req,part)!=ESP_OK) return ESP_FAIL;
-    }
-    const mo_course_view *c=&s.course;
-    snprintf(part,sizeof(part),"],\"course\":{\"run\":%" PRIu32 ",\"phase\":\"%s\","
-             "\"slot\":%" PRIu32 ",\"goal\":%u,\"tip\":%" PRIu32 ",\"events\":%" PRIu32
-             ",\"timer_paused\":%s,\"elapsed_ms\":%" PRIu64 ",\"samples\":[",
-             c->run_id,phases[c->phase],c->slot,MO_GOAL,c->tip,c->events,
-             c->timer_paused?"true":"false",s.elapsed_ms);
-    if (httpd_resp_sendstr_chunk(req,part)!=ESP_OK) return ESP_FAIL;
-    for (uint32_t i=0;i<c->count;i++) {
-        bool range = c->tip == MO_RANGEFINDER;
-        snprintf(part,sizeof(part),"%s{\"ms\":%" PRIu64 ",\"%s\":%" PRId32 "}",
-                 i?",":"",c->time_ms[i],range?"distance_mm":"temp_centi",
-                 range?c->distance_mm[i]:c->temp_centi[i]);
-        if (httpd_resp_sendstr_chunk(req,part)!=ESP_OK) return ESP_FAIL;
-    }
-    if (httpd_resp_sendstr_chunk(req,"]}}")!=ESP_OK) return ESP_FAIL;
-    return httpd_resp_sendstr_chunk(req,NULL);
 }
 
 static bool number(const char *query,const char *key,unsigned base,uint64_t limit,uint64_t *out)
@@ -111,7 +61,7 @@ esp_err_t web_start(void)
 {
     const httpd_uri_t routes[] = {
         {.uri="/", .method=HTTP_GET, .handler=index_page},
-        {.uri="/api/state", .method=HTTP_GET, .handler=send_state},
+        {.uri="/api/state", .method=HTTP_GET, .handler=web_send_state},
         {.uri="/api/ask", .method=HTTP_POST, .handler=agent_web_ask},
         {.uri="/api/start", .method=HTTP_POST, .handler=course_action, .user_ctx=(void*)MO_START_TEMP},
         {.uri="/api/resume", .method=HTTP_POST, .handler=course_action, .user_ctx=(void*)MO_RESUME_COURSE},

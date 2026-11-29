@@ -10,10 +10,11 @@ typedef struct {
     void *ctx;
     bool (*select)(void *ctx, unsigned slot);
     bool (*recover)(void *ctx);
-    bool (*poll)(void *ctx, unsigned slot, limb_poll_result *out);
+    bool (*poll)(void *ctx, unsigned slot, limb_reader *reader, limb_poll_result *out);
 } limb_scan_io;
 
 typedef struct {
+    limb_reader readers[MO_SLOT_COUNT];
     uint64_t slot_retry_ms[MO_SLOT_COUNT];
     uint64_t bus_retry_ms;
 } limb_scan;

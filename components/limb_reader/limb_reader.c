@@ -57,6 +57,14 @@ limb_poll_result limb_poll(limb_reader *r, const limb_transport *io, uint32_t ne
         out.result = LIMB_NO_SAMPLE;
         return out;
     }
+    /* After a communication gap, the 16-bit counter may have wrapped. Keep
+     * the binding and wait for a second, advancing frame before publishing. */
+    if (r->needs_baseline) {
+        r->last_sample = s->sequence;
+        r->needs_baseline = false;
+        out.result = LIMB_UNCHANGED;
+        return out;
+    }
     uint16_t delta = (uint16_t)(s->sequence - r->last_sample);
     if (r->has_sequence && (!delta || delta >= 0x8000u)) {
         out.result = LIMB_UNCHANGED;
