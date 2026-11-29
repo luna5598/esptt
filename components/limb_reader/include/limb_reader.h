@@ -12,7 +12,7 @@ typedef struct {
 typedef struct {
     uint32_t session;
     uint16_t tip_gen, last_sample;
-    bool identified, has_sequence;
+    bool identified, has_sequence, needs_baseline;
 } limb_reader;
 
 enum limb_result {

@@ -15,7 +15,6 @@
 
 static i2c_master_dev_handle_t mux, node;
 static i2c_master_bus_handle_t bus;
-static limb_reader readers[MO_SLOT_COUNT];
 static limb_scan scan;
 static uint64_t power_wait_ms[MO_SLOT_COUNT];
 static const int enable_pin[MO_SLOT_COUNT] = {
@@ -71,13 +70,14 @@ static bool recover_mux(void *ctx)
     return i2c_master_transmit(mux, &off, 1, 12) == ESP_OK;
 }
 
-static bool poll_node(void *ctx, unsigned slot, limb_poll_result *out)
+static bool poll_node(void *ctx, unsigned slot, limb_reader *reader, limb_poll_result *out)
 {
     (void)ctx;
+    (void)slot;
     bool ok = true;
     const limb_transport transport = {.ctx=&ok, .read=read_node, .write=write_node};
     if (++session == 0) session++;
-    *out = limb_poll(&readers[slot], &transport, session);
+    *out = limb_poll(reader, &transport, session);
     return ok;
 }
 
@@ -102,7 +102,7 @@ static void poll_task(void *arg)
                 gpio_set_level(enable_pin[i], !SLOT_POWER_ON) == ESP_OK) {
                 powered_off[i] = true;
                 power_wait_ms[i] = scan.slot_retry_ms[i];
-                readers[i] = (limb_reader){0};
+                scan.readers[i] = (limb_reader){0};
             }
             device_observe(i, &result);
         }

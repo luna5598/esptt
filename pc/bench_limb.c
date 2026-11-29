@@ -8,7 +8,6 @@ enum sensor_fault { NORMAL, STUCK_BUSY, NO_ACK, BAD_FRAME };
 
 typedef struct {
     tip_acquisition tip;
-    limb_reader reader;
     enum sensor_fault fault;
     bool seated, detached, powered, calibrated, triggered;
     uint32_t clock, trigger_ms;
@@ -139,14 +138,14 @@ static bool node_write(void *ctx, const uint8_t *p, size_t n)
     return temperature_node_write(&s->tip.node, p, n);
 }
 
-static bool poll_node(void *ctx, unsigned slot, limb_poll_result *out)
+static bool poll_node(void *ctx, unsigned slot, limb_reader *reader, limb_poll_result *out)
 {
     (void)ctx;
     if (selected != (int)slot || bus_blocked()) return false;
     bench_slot *s = &slots[slot];
     limb_transport transport = {s, node_read, node_write};
     if (++session_counter == 0) ++session_counter;
-    *out = limb_poll(&s->reader, &transport, session_counter);
+    *out = limb_poll(reader, &transport, session_counter);
     /* Hold the chosen line after the node has finished replying, so the
      * following switch sees the previous branch on the upstream wires. */
     if (s->hold_after_poll) {

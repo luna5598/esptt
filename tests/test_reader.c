@@ -61,6 +61,14 @@ int main(void)
     assert(limb_poll(&r,&io,103).result==LIMB_NEW_SAMPLE);
     n.seq=65535;
     assert(limb_poll(&r,&io,104).result==LIMB_UNCHANGED);
+    r.needs_baseline = true;
+    n.seq = 0x8000;
+    assert(limb_poll(&r,&io,104).result == LIMB_UNCHANGED);
+    assert(limb_poll(&r,&io,104).result == LIMB_UNCHANGED);
+    n.seq--;
+    assert(limb_poll(&r,&io,104).result == LIMB_UNCHANGED);
+    n.seq += 2;
+    assert(limb_poll(&r,&io,104).result == LIMB_NEW_SAMPLE && n.writes == 1);
     n.corrupt=true;
     assert(limb_poll(&r,&io,105).result==LIMB_BAD_FRAME);
     n.corrupt=false;

@@ -34,9 +34,10 @@ static bool recover(void *ctx)
     return !blocked(f) && !f->mux_missing;
 }
 
-static bool poll(void *ctx, unsigned slot, limb_poll_result *out)
+static bool poll(void *ctx, unsigned slot, limb_reader *reader, limb_poll_result *out)
 {
     fixture *f = ctx;
+    assert(reader == &f->scan.readers[slot]);
     ++f->polls[slot];
     assert(f->selected == (int)slot);
     if (f->lost_after_poll) f->body_lines = 1;
