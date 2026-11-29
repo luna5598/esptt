@@ -10,7 +10,10 @@ small,#network{color:#4e655a}button,select{font:inherit;border:1px solid #76998a
 button{background:#235c4c;color:white}button:disabled{opacity:.45}#samples{overflow-wrap:anywhere}progress{accent-color:#28674f;width:100%}
 </style>
 <main><h1>MO伴传感器课</h1><p id="network" role="status">正在连接设备</p>
-<section><h2>四肢槽位</h2><div id="slots"></div></section>
+<section><h2>四肢槽位</h2><div id="slots"></div>
+<details id="recovery" hidden><summary>通信恢复用时</summary>
+<p>总用时从检测到通信故障算到收到首个有效新样本，包含线路持续故障的时间。</p>
+<ul id="recovery-slots"></ul></details></section>
 <section><h2 id="lesson-title">温度记录</h2><p id="range-rule" hidden>将目标保持在 60–120 mm 内半秒，可暂停或继续计时。移到 180 mm 以外后可再次触发。</p>
 <p id="phase">等待设备</p><progress id="progress" value="0" max="10"></progress>
 <p id="timer" hidden></p><p id="samples"></p><label>采样位置 <select id="target"></select></label> <button id="action" disabled>开始记录</button>
@@ -39,6 +42,19 @@ function render(){
     const stale=s.present&&(s.temp_centi!==null||s.distance_mm!==null);
     el('slots').children[i].lastChild.textContent=s.fresh ? freshValue : stale?'读数已过期':links[s.status];
   });
+  const rows=[];
+  for(const slot of slots){
+    const r=slot.recovery;
+    if(!r)continue;
+    const row=document.createElement('li');
+    const cause=r.cause==='bus_unavailable'?'身体总线故障':links[r.cause];
+    const reply=r.after_reply_ms===null?'等待节点应答':'节点恢复应答后 '+r.after_reply_ms+' ms';
+    row.textContent=slot.name+' · '+cause+' · '+(r.complete?'已恢复':'等待新样本')
+      +' · 总用时 '+r.elapsed_ms+' ms · '+reply;
+    rows.push(row);
+  }
+  el('recovery-slots').replaceChildren(...rows);
+  el('recovery').hidden=!rows.length;
   const i=Number(el('target').value), waiting=c.phase==='waiting', active=waiting||c.phase==='running';
   const range=(c.run ? c.tip : slots[i].tip)===2;
   el('lesson-title').textContent=range?'免触专注计时':'温度记录';

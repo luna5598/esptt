@@ -228,6 +228,8 @@ void app_main(void)
     state.bus_ready = true;
     check_read("read_distance", "{\"slot\":2}", "ok", true);
     check_read("read_temperature", "{\"slot\":2}", "unsupported", false);
+    state.recovery[2] = (slot_recovery){.tip=MO_RANGEFINDER, .cause=LIMB_BUS_UNAVAILABLE,
+        .detected_ms=18, .reply_ms=920, .completed_ms=1000, .has_reply=true, .complete=true};
     check_state_response();
     check_http_question(&distance);
     check_http_question(&empty);

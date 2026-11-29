@@ -7,23 +7,38 @@ static const char *const slot_names[] = {"左手","右手","左脚","右脚"};
 static const char *const phases[] = {"idle","running","waiting","done","stopped"};
 
 void device_state_capture(device_snapshot *out, uint64_t boot, uint64_t now,
-                          bool ready, bool fault, const enum limb_result status[MO_SLOT_COUNT])
+                          const limb_observations *obs)
 {
     out->boot = boot;
     out->now = now;
-    out->bus_ready = ready;
-    out->bus_fault = fault;
+    out->bus_ready = obs->bus_ready;
+    out->bus_fault = obs->bus_fault;
     out->course = *mo_course();
     out->elapsed_ms = mo_elapsed_ms(out->now);
     for (unsigned i = 0; i < MO_SLOT_COUNT; i++) {
         out->slots[i] = *mo_slot(i);
-        out->status[i] = status[i];
+        out->status[i] = obs->status[i];
+        out->recovery[i] = obs->recovery[i];
     }
+}
+
+static void format_recovery(const slot_recovery *r, uint64_t now, char *out, size_t capacity)
+{
+    if (r->tip == MO_NO_TIP) {
+        snprintf(out, capacity, "null");
+        return;
+    }
+    uint64_t end = r->complete ? r->completed_ms : now;
+    char reply[24] = "null";
+    if (r->has_reply) snprintf(reply, sizeof(reply), "%" PRIu64, end - r->reply_ms);
+    snprintf(out, capacity,
+             "{\"cause\":\"%s\",\"complete\":%s,\"elapsed_ms\":%" PRIu64 ",\"after_reply_ms\":%s}",
+             mo_link_name(r->cause), r->complete ? "true" : "false", end - r->detected_ms, reply);
 }
 
 bool device_state_write(const device_snapshot *s, bool agent_enabled, state_write_fn write, void *ctx)
 {
-    char part[320];
+    char part[384];
     snprintf(part,sizeof(part),"{\"boot\":\"%016" PRIx64 "\",\"bus_ready\":%s,\"bus_fault\":%s,\"agent_enabled\":%s,\"slots\":[",
              s->boot,s->bus_ready?"true":"false",s->bus_fault?"true":"false",agent_enabled?"true":"false");
     if (!write(ctx, part)) return false;
@@ -37,13 +52,15 @@ bool device_state_write(const device_snapshot *s, bool agent_enabled, state_writ
         } else if (v->has_sample && v->tip == MO_RANGEFINDER) {
             snprintf(distance,sizeof(distance),"%" PRId32,v->distance_mm);
         }
-        snprintf(part,sizeof(part),
+        char recovery[128];
+        format_recovery(&s->recovery[i], s->now, recovery, sizeof(recovery));
+        int length = snprintf(part,sizeof(part),
                  "%s{\"name\":\"%s\",\"generation\":%" PRIu32 ",\"status\":\"%s\","
                  "\"present\":%s,\"fresh\":%s,\"tip\":%" PRIu32 ",\"temp_centi\":%s,"
-                 "\"humidity_centi\":%s,\"distance_mm\":%s}",
+                 "\"humidity_centi\":%s,\"distance_mm\":%s,\"recovery\":%s}",
                  i?",":"",slot_names[i],v->generation,mo_link_name(s->status[i]),
-                 v->present?"true":"false",fresh?"true":"false",v->tip,temp,humidity,distance);
-        if (!write(ctx, part)) return false;
+                 v->present?"true":"false",fresh?"true":"false",v->tip,temp,humidity,distance,recovery);
+        if (length < 0 || (size_t)length >= sizeof(part) || !write(ctx, part)) return false;
     }
     const mo_course_view *c=&s->course;
     snprintf(part,sizeof(part),"],\"course\":{\"run\":%" PRIu32 ",\"phase\":\"%s\","

@@ -20,13 +20,12 @@ typedef struct {
 } bench_slot;
 
 static bench_slot slots[MO_SLOT_COUNT];
-static enum limb_result status[MO_SLOT_COUNT];
+static limb_observations observations;
 static uint64_t bench_boot;
 static uint32_t session_counter;
 static limb_scan scan;
 static int selected;
 static unsigned upstream_lines_low;
-static bool bus_ready, bus_fault;
 
 static bool bus_blocked(void)
 {
@@ -159,13 +158,11 @@ static bool poll_node(void *ctx, unsigned slot, limb_reader *reader, limb_poll_r
 bool bench_init(uint64_t boot)
 {
     memset(slots, 0, sizeof(slots));
-    memset(status, 0, sizeof(status));
+    observations = (limb_observations){0};
     bench_boot = boot;
     session_counter = 0;
     selected = -1;
     upstream_lines_low = 0;
-    bus_fault = false;
-    bus_ready = false;
     scan = (limb_scan){0};
     mo_init(boot);
     for (unsigned i = 0; i < MO_SLOT_COUNT; i++) {
@@ -229,20 +226,15 @@ void bench_tick(unsigned slot, uint64_t now, int temp, int humidity)
     limb_poll_result poll;
     enum scan_event event = limb_scan_slot(&scan, &io, slot, now, &poll);
     if (event == SCAN_BUS_DOWN) {
-        bus_ready = false;
-        bus_fault = true;
-        mo_observe_bus_fault(now, status);
+        mo_observe_bus_fault(&observations, now);
     } else if (event == SCAN_OBSERVED) {
-        bus_ready = true;
-        bus_fault = false;
-        status[slot] = poll.result;
-        mo_observe_slot(bench_boot, slot, now, &poll);
+        mo_observe_slot(&observations, bench_boot, slot, now, &poll);
     }
 }
 
 bool bench_snapshot_json(uint64_t now, state_write_fn write, void *ctx)
 {
     device_snapshot state;
-    device_state_capture(&state, bench_boot, now, bus_ready, bus_fault, status);
+    device_state_capture(&state, bench_boot, now, &observations);
     return device_state_write(&state, false, write, ctx);
 }

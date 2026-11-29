@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 
-def check(state, *, agent_enabled):
+def check(state, *, agent_enabled, range_recovery=None):
     assert re.fullmatch(r"[0-9a-f]{16}", state["boot"])
     assert state["bus_ready"] is True and state["bus_fault"] is False
     assert state["agent_enabled"] is agent_enabled
@@ -16,6 +16,8 @@ def check(state, *, agent_enabled):
         assert type(slot["present"]) is bool and type(slot["fresh"]) is bool
         assert isinstance(slot["status"], str) and type(slot["tip"]) is int
     temp, distance, empty = slots[0], slots[2], slots[3]
+    assert temp["recovery"] is None and empty["recovery"] is None
+    assert distance["recovery"] == range_recovery
     assert temp["fresh"] and temp["tip"] == 1 and temp["distance_mm"] is None
     assert type(temp["temp_centi"]) is int and 2000 <= temp["temp_centi"] <= 2400
     assert type(temp["humidity_centi"]) is int and 4000 <= temp["humidity_centi"] <= 5500
@@ -35,4 +37,6 @@ if __name__ == "__main__":
     log = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
     rows = re.findall(r"MOBAN_STATE_JSON (\{[^\r\n]+\})", log)
     assert len(rows) == 1, "Missing or repeated firmware HTTP snapshot"
-    check(json.loads(rows[0]), agent_enabled=True)
+    check(json.loads(rows[0]), agent_enabled=True, range_recovery={
+        "cause": "bus_unavailable", "complete": True, "elapsed_ms": 982, "after_reply_ms": 80,
+    })

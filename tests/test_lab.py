@@ -137,6 +137,10 @@ class TemperatureLab(unittest.TestCase):
         self.assertEqual(self.post("/sim/branch", **left, mode=1)[0], 200)
         fault = self.wait_slot(0, lambda s: s["status"] == "link_fault")
         self.assertIsNone(fault["slots"][0]["temp_centi"])
+        timing = fault["slots"][0]["recovery"]
+        self.assertEqual(timing["cause"], "link_fault")
+        self.assertFalse(timing["complete"])
+        self.assertIsNone(timing["after_reply_ms"])
         before = len(fault["course"]["samples"])
         deadline = time.monotonic() + 5
         while True:
@@ -148,6 +152,7 @@ class TemperatureLab(unittest.TestCase):
             for idx in (1, 2, 3):
                 self.assertTrue(state["slots"][idx]["fresh"])
                 self.assertEqual(state["slots"][idx]["generation"], generations[idx])
+                self.assertIsNone(state["slots"][idx]["recovery"])
             if len(state["course"]["samples"]) > before:
                 break
             self.assertLess(time.monotonic(), deadline, state)
@@ -157,6 +162,11 @@ class TemperatureLab(unittest.TestCase):
                                    mode=0)[0], 200)
         recovered = self.wait_slot(0, lambda s: s["fresh"])
         self.assertNotEqual(recovered["slots"][0]["generation"], generations[0])
+        done = recovered["slots"][0]["recovery"]
+        self.assertTrue(done["complete"])
+        self.assertLessEqual(0, done["after_reply_ms"])
+        self.assertLessEqual(done["after_reply_ms"], done["elapsed_ms"])
+        self.assertEqual(self.state()["slots"][0]["recovery"], done)
 
     def test_body_bus_fault_retires_targets_until_recovery(self):
         state = self.wait_slot(0, lambda s: s["fresh"])
@@ -256,6 +266,12 @@ class LongOutage(unittest.TestCase):
                 self.assertFalse(state["bus_fault"])
                 self.assertTrue(state["slots"][2]["fresh"])
                 self.assertEqual(state["slots"][2]["distance_mm"], 410)
+                timing = state["slots"][2]["recovery"]
+                self.assertTrue(timing["complete"])
+                self.assertEqual(timing["cause"], "bus_unavailable" if body else "link_fault")
+                self.assertGreaterEqual(timing["elapsed_ms"], 48 * 60 * 1000 - 20)
+                self.assertLessEqual(timing["after_reply_ms"], 2000)
+                self.assertIsNone(state["slots"][3]["recovery"])
 
 
 if __name__ == "__main__":

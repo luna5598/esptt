@@ -8,8 +8,7 @@
 
 static SemaphoreHandle_t lock;
 static uint64_t boot;
-static bool bus_ready, bus_fault;
-static enum limb_result status[MO_SLOT_COUNT];
+static limb_observations observations;
 
 static uint64_t now_ms(void) { return (uint64_t)esp_timer_get_time() / 1000; }
 
@@ -24,26 +23,21 @@ void device_init(void)
 void device_bus_fault(void)
 {
     xSemaphoreTake(lock, portMAX_DELAY);
-    mo_observe_bus_fault(now_ms(), status);
-    bus_ready = false;
-    bus_fault = true;
+    mo_observe_bus_fault(&observations, now_ms());
     xSemaphoreGive(lock);
 }
 
 void device_observe(unsigned slot, const limb_poll_result *poll)
 {
     xSemaphoreTake(lock, portMAX_DELAY);
-    mo_observe_slot(boot, slot, now_ms(), poll);
-    status[slot] = poll->result;
-    bus_ready = true;
-    bus_fault = false;
+    mo_observe_slot(&observations, boot, slot, now_ms(), poll);
     xSemaphoreGive(lock);
 }
 
 void device_snapshot_read(device_snapshot *out)
 {
     xSemaphoreTake(lock, portMAX_DELAY);
-    device_state_capture(out, boot, now_ms(), bus_ready, bus_fault, status);
+    device_state_capture(out, boot, now_ms(), &observations);
     xSemaphoreGive(lock);
 }
 
