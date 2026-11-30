@@ -50,6 +50,9 @@ class WindowsLabUI(LabServer):
             page = browser.new_page()
             page.goto(self.base)
             start, stop = page.locator("#action"), page.locator("#stop")
+            expect(start).to_be_enabled()
+            page.locator("#apply-fault").click()
+            expect(page.locator("#bench-status")).to_contain_text("已应用到左手")
             start.click()
             expect(page.locator("#samples")).to_contain_text("°C")
             expect(stop).to_be_enabled()
@@ -88,9 +91,15 @@ class WindowsLabUI(LabServer):
             self.assertEqual((rejected.status, rejected.json()), (409, {"error": 2}))
             expect(page.locator("#result")).to_contain_text("设备已重启")
             expect(page.locator("#phase")).to_contain_text("待开始")
-            page.evaluate("window.deliverOldStatus()")
-            expect(page.locator("#samples")).to_be_empty()
-            expect(stop).to_be_hidden()
+            expect(page.locator("#bench-status")).to_be_empty()
+            # Inspect in the same turn as delivery. A retrying assertion could
+            # hide a rollback when the next periodic poll corrects the screen.
+            after_late_reply = page.evaluate("""async () => {
+                await window.deliverOldStatus();
+                return [document.querySelector('#samples').textContent,
+                        document.querySelector('#stop').hidden];
+            }""")
+            self.assertEqual(after_late_reply, ["", True])
 
             with page.expect_response(lambda r: urlsplit(r.url).path == "/api/action") as started:
                 start.click()
