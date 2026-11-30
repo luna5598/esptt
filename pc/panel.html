@@ -12,20 +12,22 @@
 <option>继续记录</option><option>开始测温</option></select></label> <button id="say">执行口令</button></p>
 <p><label>模拟实体按键 <select id="key"><option value="1">开始</option><option value="2">继续</option>
 <option value="3">停止</option></select></label> <button id="press">按下</button></p>
-<p id="bench-status" role="status"></p></section>
+<p id="bench-status" role="status" data-boot-message></p></section>
 <script>
 document.addEventListener('DOMContentLoaded',()=>{
   async function update(path, params){
     if(!state||!online)return;
     const slot=Number(el('target').value);
     const targetArgs=path==='bus'?{}:{slot,gen:state.slots[slot].generation};
-    const q=new URLSearchParams({boot:state.boot,...targetArgs,...params});
+    const boot=state.boot;
+    const q=new URLSearchParams({boot,...targetArgs,...params});
     try{
       const r=await fetch('/sim/'+path+'?'+q,{method:'POST',headers:{'X-MOBan-UI':'1'}});
       const body=await r.json();
+      if(state.boot!==boot)return;
       const target=path==='bus'?'身体总线':state.slots[slot].name;
       el('bench-status').textContent=r.ok?'已应用到'+target:(reasons[body.error]||'输入无效');
-    }catch{el('bench-status').textContent='模拟台连接中断';}
+    }catch{if(state.boot===boot)el('bench-status').textContent='模拟台连接中断';}
     await refresh();
   }
   el('attach').onclick=()=>update('presence',{present:1});
