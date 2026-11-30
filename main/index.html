@@ -20,13 +20,14 @@ button{background:#235c4c;color:white}button:disabled{opacity:.45}#samples{overf
 <button id="stop" hidden>停止记录</button><p id="result" role="status"></p></section>
 <section id="agent" hidden><h2>传感器问答</h2><form id="askform">
 <label>问 MO伴 <input id="question" maxlength="128" required placeholder="左脚前面的物体有多远？"></label>
-<button id="askbutton">提问</button></form><p id="answer" role="status"></p></section></main>
+<button id="askbutton">提问</button></form><p id="answer" role="status" data-boot-message></p></section></main>
 <script>
 const el=id=>document.getElementById(id);
 const links={offline:'节点离线',empty:'未插配件',pending:'识别中',unsupported:'当前课程不支持此配件',foreign_binding:'节点会话不匹配，请复位该槽',bad_frame:'帧校验或身份错误',link_fault:'支路或节点通信故障',channel_fault:'此通道选通失败',bus_unavailable:'等待身体总线恢复',invalid_sample:'样本无效',unchanged:'等待新样本',sample:'已采样'};
 const phases={idle:'待开始',running:'采样中',waiting:'采样已暂停，等待确认模块',done:'已完成',stopped:'已停止'};
 const reasons=['成功','槽位无效','设备已重启','配件已更换','槽位为空','没有新鲜读数','课程已改变','当前步骤无法执行','超出范围','配件类型与课程不匹配'];
-let state=null,online=false,busy=false;
+let state=null,online=false,pendingAction=null,pendingQuestion=null;
+let refreshId=0;
 ['左手','右手','左脚','右脚'].forEach((name,i)=>{
   el('target').add(new Option(name,i));const row=document.createElement('div');row.className='row';
   const label=document.createElement('b'),value=document.createElement('small');label.textContent=name;
@@ -35,12 +36,13 @@ let state=null,online=false,busy=false;
 function render(){
   if(!state)return;
   el('agent').hidden=!state.agent_enabled;
+  el('askbutton').disabled=!online||pendingQuestion!==null;
   const {course:c,slots}=state;
   slots.forEach((s,i)=>{
     const freshValue=s.tip===2 ? s.distance_mm+' mm'
       : (s.temp_centi/100).toFixed(2)+' °C　'+(s.humidity_centi/100).toFixed(1)+' %RH';
     const stale=s.present&&(s.temp_centi!==null||s.distance_mm!==null);
-    el('slots').children[i].lastChild.textContent=s.fresh ? freshValue : stale?'读数已过期':links[s.status];
+    el('slots').children[i].lastChild.textContent=s.fresh ? (online?freshValue:'上次读数　'+freshValue) : stale?'读数已过期':links[s.status];
   });
   const rows=[];
   for(const slot of slots){
@@ -68,38 +70,59 @@ function render(){
     ? (s.ms/1000).toFixed(1)+' s · '+s.distance_mm+' mm' : (s.temp_centi/100).toFixed(2)+' °C').join('　');
   el('progress').value=c.samples.length;
   el('action').textContent=waiting?'确认模块并继续':slots[i].tip===2?'开始测距':'开始记录';
-  el('action').disabled=busy||!online||!slots[i].fresh||c.phase==='running'||(waiting&&(i!==c.slot||slots[i].tip!==c.tip));
+  el('action').disabled=pendingAction!==null||!online||!slots[i].fresh||c.phase==='running'||(waiting&&(i!==c.slot||slots[i].tip!==c.tip));
   el('stop').hidden=!active;
-  el('stop').disabled=busy||!online;
+  el('stop').disabled=pendingAction!==null||!online;
 
 }
 async function refresh(){
-  try{const r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw Error();state=await r.json();online=true;
-    el('network').textContent=state.bus_fault?'身体侧四肢总线故障，正在重试':state.bus_ready?'设备已连接':'设备已连接，四肢总线尚未就绪';}
-  catch{online=false;el('network').textContent='设备连接中断';}
+  const id=++refreshId;
+  try{
+    const r=await fetch('/api/state',{cache:'no-store'});
+    if(!r.ok)throw Error();
+    const next=await r.json();
+    if(id!==refreshId)return;
+    if(state&&state.boot!==next.boot){
+      pendingAction=pendingQuestion=null;
+      el('result').textContent='设备已重启，已更新课程状态。';
+      document.querySelectorAll('[data-boot-message]').forEach(node=>node.textContent='');
+    }
+    state=next;online=true;
+    el('network').textContent=state.bus_fault?'身体侧四肢总线故障，正在重试':state.bus_ready?'设备已连接':'设备已连接，四肢总线尚未就绪';
+  }catch{
+    if(id!==refreshId)return;
+    online=false;el('network').textContent='设备连接中断';
+  }
   render();
 }
 el('askform').onsubmit=async event=>{
   event.preventDefault();
   const question=el('question').value.trim();
-  if(!question||el('askbutton').disabled)return;
-  el('askbutton').disabled=true;
+  if(!question||!online||pendingQuestion!==null)return;
+  const boot=state.boot;
+  pendingQuestion=boot;render();
   el('answer').textContent='正在查询设备…';
   try{
     const r=await fetch('/api/ask',{method:'POST',headers:{'X-MOBan-UI':'1'},body:question});
-    el('answer').textContent=await r.text();
-  }catch{el('answer').textContent='设备连接中断';}
-  finally{el('askbutton').disabled=false;}
+    const answer=await r.text();
+    if(state.boot===boot)el('answer').textContent=answer;
+  }catch{if(state.boot===boot)el('answer').textContent='设备连接中断';}
+  finally{if(pendingQuestion===boot){pendingQuestion=null;render();}}
 };
 el('target').onchange=render;
 async function courseAction(action,i){
-  if(busy||!state||!online)return;
-  busy=true;render();
-  const q=new URLSearchParams({boot:state.boot,slot:i,gen:state.slots[i].generation,run:state.course.run,action});
+  if(pendingAction!==null||!state||!online)return;
+  const boot=state.boot;
+  pendingAction=boot;render();
+  const q=new URLSearchParams({boot,slot:i,gen:state.slots[i].generation,run:state.course.run,action});
   try{const r=await fetch('/api/action?'+q,{method:'POST',headers:{'X-MOBan-UI':'1'}});
-    const body=await r.json();el('result').textContent=r.ok?'已接受':(reasons[body.error]||'请求失败');}
-  catch{el('result').textContent='连接失败，请刷新确认课程状态';}
-  finally{await refresh();busy=false;render();}
+    const body=await r.json();
+    if(state.boot===boot)el('result').textContent=r.ok?'已接受':(reasons[body.error]||'请求失败');}
+  catch{if(state.boot===boot)el('result').textContent='连接失败，请确认课程状态';}
+  finally{
+    if(pendingAction===boot)await refresh();
+    if(pendingAction===boot){pendingAction=null;render();}
+  }
 }
 el('action').onclick=()=>{
   const i=Number(el('target').value);

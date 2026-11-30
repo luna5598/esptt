@@ -17,6 +17,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class LabServer(unittest.TestCase):
     def setUp(self):
+        self.start_lab(0)
+        self.http = build_opener(ProxyHandler({}))
+
+    def start_lab(self, port):
         exe = os.environ.get("MOBAN_LAB_EXE")
         command = [sys.executable, str(ROOT / "pc/simulate.py")]
         env = cwd = None
@@ -29,18 +33,19 @@ class LabServer(unittest.TestCase):
             env["PATH"] = str(Path(os.environ["SystemRoot"]) / "System32") if os.name == "nt" else ""
             for key in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
                 env.pop(key, None)
-        self.process = subprocess.Popen(command + ["--port", "0", "--no-browser"],
+        self.process = subprocess.Popen(command + ["--port", str(port), "--no-browser"],
                                         stdout=subprocess.PIPE, text=True, env=env, cwd=cwd)
-        self.addCleanup(self.shutdown)
+        self.addCleanup(self.shutdown, self.process)
         line = self.process.stdout.readline().strip()
         self.assertRegex(line, r"^MO companion simulator: http://127\.0\.0\.1:[0-9]+$")
         self.base = line.split()[-1]
-        self.http = build_opener(ProxyHandler({}))
 
-    def shutdown(self):
-        self.process.terminate()
-        self.process.wait(timeout=10)
-        self.process.stdout.close()
+    @staticmethod
+    def shutdown(process):
+        if process.poll() is None:
+            process.terminate()
+        process.wait(timeout=10)
+        process.stdout.close()
 
 
 class TemperatureLab(LabServer):
