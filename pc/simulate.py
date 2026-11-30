@@ -1,4 +1,4 @@
-"""Run a loopback-only sensor lab using Python, CMake and a native C compiler."""
+"""Run the MO companion sensor lab on the local computer."""
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -8,7 +8,8 @@ import re
 import secrets
 import sys
 import time
-from threading import Lock
+import webbrowser
+from threading import Lock, Thread
 from urllib.parse import parse_qs, urlsplit
 
 from core import load, snapshot
@@ -18,8 +19,8 @@ UINT32_MAX = (1 << 32) - 1
 
 
 class Bench:
-    def __init__(self):
-        self.core = load()
+    def __init__(self, library_path=None):
+        self.core = load(library_path)
         self.boot = secrets.randbits(64) or 1
         if not self.core.bench_init(self.boot):
             raise RuntimeError("Invalid bench ADC profile")
@@ -154,17 +155,24 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    bundled = getattr(sys, "frozen", False)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--port", type=int, default=0 if bundled else 8765)
+    parser.add_argument("--no-browser", action="store_true", help="leave the browser closed")
     args = parser.parse_args()
-    bench = Bench()
-    page = (HERE.parent / "main/index.html").read_text(encoding="utf-8")
+    bench = Bench(HERE / "moban_core.dll" if bundled else None)
+    index_path = HERE / "index.html" if bundled else HERE.parent / "main" / "index.html"
+    page = index_path.read_text(encoding="utf-8")
     panel = (HERE / "panel.html").read_text(encoding="utf-8")
     with BenchServer(("127.0.0.1", args.port), Handler) as server:
         server.lock = Lock()
         server.bench = bench
         server.page = page.replace("</main>", panel + "</main>")
-        print(f"MO companion simulator: http://127.0.0.1:{server.server_port}", flush=True)
+        url = f"http://127.0.0.1:{server.server_port}"
+        print(f"MO companion simulator: {url}", flush=True)
+        if bundled and not args.no_browser:
+            print("Keep this window open while using the lab. Press Ctrl+C to quit.", flush=True)
+            Thread(target=webbrowser.open, args=(url,), daemon=True).start()
         server.serve_forever(poll_interval=0.01)
 
 
@@ -174,4 +182,6 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         pass
     except FileNotFoundError as error:
+        if getattr(sys, "frozen", False):
+            sys.exit(f"Extract the complete simulator archive and try again. {error}")
         sys.exit(f"Install CMake and a native C compiler, then run again. {error}")

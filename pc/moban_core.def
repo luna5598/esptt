@@ -1,0 +1,5 @@
+; These functions originate in the linked static course library.
+EXPORTS
+    mo_dispatch
+    mo_phrase_action
+    mo_button_action

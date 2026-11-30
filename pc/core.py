@@ -27,13 +27,16 @@ def snapshot(library, now):
     return json.loads(b"".join(chunks))
 
 
-def load():
+def build_library():
     subprocess.run(["cmake", "-S", str(HERE), "-B", str(BUILD),
                     "-DCMAKE_BUILD_TYPE=Release"], check=True, stdout=sys.stderr)
     subprocess.run(["cmake", "--build", str(BUILD), "--config", "Release"],
                    check=True, stdout=sys.stderr)
-    path = (BUILD / "library-Release.txt").read_text(encoding="utf-8")
-    library = c.CDLL(path)
+    return (BUILD / "library-Release.txt").read_text(encoding="utf-8")
+
+
+def load(library_path=None):
+    library = c.CDLL(build_library() if library_path is None else str(library_path))
     signatures = {
         "bench_init": ([B], c.c_bool), "bench_contact": ([U, c.c_bool], None),
         "bench_attach": ([U, c.c_bool], None), "bench_distance": ([U, U], None),

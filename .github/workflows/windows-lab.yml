@@ -1,0 +1,64 @@
+name: Windows portable lab
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Compile simulator core
+        run: cmake -S pc -B build-pc -A x64 -DCMAKE_C_STANDARD=11 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+      - run: cmake --build build-pc --config Release
+      - run: 'python -m pip install --only-binary=:all: pyinstaller==6.22.3'
+      - name: Bundle simulator, runtime and classroom pages
+        run: |
+          $native = (Get-Content build-pc/library-Release.txt -Raw).Trim()
+          $license = python -c "import sys; from pathlib import Path; print(Path(sys.base_prefix) / 'LICENSE.txt')"
+          python -m PyInstaller --onedir --console --noupx --name MOBan-Lab `
+            --add-binary "${native}:." --add-data "main/index.html:." `
+            --add-data "pc/panel.html:." --add-data "${license}:licenses/python" pc/simulate.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: MOBan-Lab-Windows-x64
+          path: dist/MOBan-Lab/
+          if-no-files-found: error
+
+  verify:
+    name: Run downloaded lab on Windows x64
+    needs: package
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tests
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v8
+        with:
+          name: MOBan-Lab-Windows-x64
+          path: '${{ runner.temp }}\MO伴 课堂演示'
+      - name: Exercise lessons, recovery and page assets
+        env:
+          MOBAN_LAB_EXE: '${{ runner.temp }}\MO伴 课堂演示\MOBan-Lab.exe'
+        run: python tests/test_lab.py -v TemperatureLab
+      - run: python -m pip install playwright==1.55.0
+      - name: Exercise the packaged UI in Edge
+        env:
+          MOBAN_LAB_EXE: '${{ runner.temp }}\MO伴 课堂演示\MOBan-Lab.exe'
+        run: python tests/test_windows_ui.py -v
