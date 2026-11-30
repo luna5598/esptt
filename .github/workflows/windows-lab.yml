@@ -22,7 +22,7 @@ jobs:
       - name: Compile simulator core
         run: cmake -S pc -B build-pc -A x64 -DCMAKE_C_STANDARD=11 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
       - run: cmake --build build-pc --config Release
-      - run: python -m pip install --only-binary=:all: pyinstaller==6.22.3
+      - run: 'python -m pip install --only-binary=:all: pyinstaller==6.22.3'
       - name: Bundle simulator, runtime and classroom pages
         run: |
           $native = (Get-Content build-pc/library-Release.txt -Raw).Trim()
