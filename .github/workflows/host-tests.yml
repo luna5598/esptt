@@ -14,3 +14,4 @@ jobs:
       - run: cmake --build build-host
       - run: ctest --test-dir build-host --output-on-failure
       - run: python3 tests/test_lab.py
+      - run: python3 tests/test_limb_cycles.py -v
