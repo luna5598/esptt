@@ -1,8 +1,10 @@
 """Exercise the local lab through its HTTP API and shared course implementation."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from state_contract import check as check_state_contract
@@ -13,14 +15,26 @@ from urllib.request import ProxyHandler, Request, build_opener
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class TemperatureLab(unittest.TestCase):
+class LabServer(unittest.TestCase):
     def setUp(self):
-        self.process = subprocess.Popen(
-            [sys.executable, str(ROOT / "pc/simulate.py"), "--port", "0"],
-            stdout=subprocess.PIPE, text=True,
-        )
+        exe = os.environ.get("MOBAN_LAB_EXE")
+        command = [sys.executable, str(ROOT / "pc/simulate.py")]
+        env = cwd = None
+        if exe:
+            command = [str(Path(exe).resolve())]
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            cwd = tmp.name
+            env = os.environ.copy()
+            env["PATH"] = str(Path(env["SystemRoot"]) / "System32") if os.name == "nt" else ""
+            for key in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
+                env.pop(key, None)
+        self.process = subprocess.Popen(command + ["--port", "0", "--no-browser"],
+                                        stdout=subprocess.PIPE, text=True, env=env, cwd=cwd)
         self.addCleanup(self.shutdown)
-        self.base = self.process.stdout.readline().strip().split()[-1]
+        line = self.process.stdout.readline().strip()
+        self.assertRegex(line, r"^MO companion simulator: http://127\.0\.0\.1:[0-9]+$")
+        self.base = line.split()[-1]
         self.http = build_opener(ProxyHandler({}))
 
     def shutdown(self):
@@ -28,6 +42,8 @@ class TemperatureLab(unittest.TestCase):
         self.process.wait(timeout=10)
         self.process.stdout.close()
 
+
+class TemperatureLab(LabServer):
     def state(self):
         with self.http.open(self.base + "/api/state", timeout=5) as response:
             return json.load(response)
@@ -50,6 +66,13 @@ class TemperatureLab(unittest.TestCase):
                 return state
             self.assertLess(time.monotonic(), deadline, state)
             time.sleep(0.05)
+
+    def test_lab_page(self):
+        with self.http.open(self.base + "/", timeout=5) as response:
+            self.assertEqual(response.headers.get_content_type(), "text/html")
+            html = response.read().decode("utf-8")
+        for element in ('id="slots"', 'id="action"', 'id="range-rule"', 'id="branch-lines"'):
+            self.assertIn(element, html)
 
     def test_state_contract(self):
         self.wait_slot(0, lambda s: s["fresh"])

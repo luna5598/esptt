@@ -12,4 +12,7 @@ target_include_directories(moban_core PRIVATE ../main
     ../components/limb_reader/include)
 target_compile_features(moban_core PRIVATE c_std_11)
 set_target_properties(moban_core PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+if(WIN32)
+    target_sources(moban_core PRIVATE moban_core.def)
+endif()
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/library-$<CONFIG>.txt" CONTENT "$<TARGET_FILE:moban_core>")
