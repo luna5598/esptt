@@ -26,7 +26,7 @@ class LabServer(unittest.TestCase):
             self.addCleanup(tmp.cleanup)
             cwd = tmp.name
             env = os.environ.copy()
-            env["PATH"] = str(Path(env["SystemRoot"]) / "System32") if os.name == "nt" else ""
+            env["PATH"] = str(Path(os.environ["SystemRoot"]) / "System32") if os.name == "nt" else ""
             for key in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
                 env.pop(key, None)
         self.process = subprocess.Popen(command + ["--port", "0", "--no-browser"],
