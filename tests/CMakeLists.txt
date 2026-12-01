@@ -50,3 +50,7 @@ add_executable(test_limb_restarts test_limb_restarts.c ../main/limb_scan.c ../ma
 target_link_libraries(test_limb_restarts PRIVATE moban_course_core moban_limb)
 target_include_directories(test_limb_restarts PRIVATE ../main ../components/limb_reader/include)
 add_test(NAME independent_limb_restarts COMMAND test_limb_restarts)
+add_executable(test_replay_fixture test_replay_fixture.c voice_probe/main/replay_fixture.c)
+target_include_directories(test_replay_fixture PRIVATE voice_probe/main)
+target_link_libraries(test_replay_fixture PRIVATE moban_course_core)
+add_test(NAME voice_replay_actions COMMAND test_replay_fixture)
