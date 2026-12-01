@@ -7,8 +7,12 @@
 #include "agent.h"
 #include "agent_sensors.h"
 #include <stdio.h>
+#include <inttypes.h>
 #include "runtime.h"
-#include "web_state.h"
+#include "web.h"
+#include <stdatomic.h>
+#include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "cJSON.h"
 #include "claw_cap.h"
 #include "esp_event.h"
@@ -17,7 +21,9 @@
 #include "agent_network.h"
 #include "esp_netif.h"
 
-esp_err_t agent_web_ask(httpd_req_t *req);
+static atomic_bool upstream_online = true;
+static SemaphoreHandle_t old_work_held, release_old_work;
+static atomic_bool hold_next_snapshot;
 
 bool agent_network_configured(void)
 {
@@ -26,10 +32,18 @@ bool agent_network_configured(void)
 
 bool agent_network_online(void)
 {
-    return true;
+    return atomic_load(&upstream_online);
 }
 
 static device_snapshot state;
+
+int device_course_action(enum mo_action action, uint64_t boot, unsigned slot, uint32_t gen, uint32_t run)
+{
+    int rc = mo_dispatch(action, boot, slot, gen, state.now, run);
+    state.course = *mo_course();
+    return rc;
+}
+
 typedef struct {
     const char *question, *tool, *status, *answer;
     unsigned slot;
@@ -41,11 +55,15 @@ static const example empty = {"右脚前面的物体有多远？", "read_distanc
 static const example no_echo = {"左脚前面的物体有多远？", "read_distance", "no_sample", "左脚没有有效距离读数。", 2};
 static const example stale = {"左脚前面的物体有多远？", "read_distance", "stale", "左脚读数已过期。", 2};
 static const example *current;
-enum mutation { NONE, BYPASS, REPLACE, INVALIDATE, EXPIRE, RESAMPLE };
+enum mutation { NONE, BYPASS, REPLACE, INVALIDATE, EXPIRE, RESAMPLE, DROP_CONNECTION, HOLD_FINAL };
 static enum mutation mutation;
 
 void device_snapshot_read(device_snapshot *out)
 {
+    if (atomic_exchange(&hold_next_snapshot, false)) {
+        xSemaphoreGive(old_work_held);
+        assert(xSemaphoreTake(release_old_work, pdMS_TO_TICKS(12000)) == pdTRUE);
+    }
     *out = state;
 }
 
@@ -59,6 +77,10 @@ static esp_err_t model_reply(httpd_req_t *req)
         int n = httpd_req_recv(req, body + received, req->content_len - received);
         assert(n > 0);
         received += n;
+    }
+    if (mutation == DROP_CONNECTION) {
+        free(body);
+        return ESP_FAIL; /* Close the model socket without sending a response. */
     }
     cJSON *root = cJSON_Parse(body);
     free(body);
@@ -120,7 +142,12 @@ static esp_err_t model_reply(httpd_req_t *req)
             "\"content\":\"%s\"}}]}", current->answer);
     }
     assert(written > 0 && (size_t)written < sizeof(response));
+    bool hold = mutation == HOLD_FINAL && !strcmp(role, "tool");
     cJSON_Delete(root);
+    if (hold) {
+        xSemaphoreGive(old_work_held);
+        assert(xSemaphoreTake(release_old_work, pdMS_TO_TICKS(12000)) == pdTRUE);
+    }
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, response);
 }
@@ -145,25 +172,35 @@ static void check_read(const char *tool, const char *input, const char *status, 
     cJSON_Delete(result);
 }
 
-static void check_http_question(const example *e)
+static esp_http_client_handle_t open_post(const char *url, const char *body)
 {
-    current = e;
-    size_t length = strlen(e->question);
-    esp_http_client_config_t cfg = {
-        .url = "http://127.0.0.1:18181/api/ask", .method = HTTP_METHOD_POST,
-        .timeout_ms = 15000,
-    };
+    size_t length = strlen(body);
+    esp_http_client_config_t cfg = {.url=url, .method=HTTP_METHOD_POST, .timeout_ms=15000};
     esp_http_client_handle_t client = esp_http_client_init(&cfg);
     assert(client);
     ESP_ERROR_CHECK(esp_http_client_set_header(client, "X-MOBan-UI", "1"));
     ESP_ERROR_CHECK(esp_http_client_open(client, length));
-    assert(esp_http_client_write(client, e->question, length) == (int)length);
+    if (length) assert(esp_http_client_write(client, body, length) == (int)length);
+    return client;
+}
+
+static void expect_reply(esp_http_client_handle_t client, int status, const char *expected)
+{
     assert(esp_http_client_fetch_headers(client) >= 0);
-    assert(esp_http_client_get_status_code(client) == 200);
-    char answer[128] = {0};
-    assert(esp_http_client_read_response(client, answer, sizeof(answer) - 1) > 0);
-    assert(!strcmp(answer, e->answer));
+    assert(esp_http_client_get_status_code(client) == status);
+    char body[256] = {0};
+    int n = esp_http_client_read_response(client, body, sizeof(body)-1);
+    assert(n > 0 && esp_http_client_is_complete_data_received(client));
+    if (expected) assert(!strcmp(body, expected));
     esp_http_client_cleanup(client);
+}
+
+#define ASK_URL "http://127.0.0.1:18181/api/ask"
+
+static void check_http_question(const example *e)
+{
+    current = e;
+    expect_reply(open_post(ASK_URL, e->question), 200, e->answer);
 }
 
 static void check_state_response(void)
@@ -182,6 +219,77 @@ static void check_state_response(void)
     esp_http_client_cleanup(client);
 }
 
+static void check_local_lesson(void)
+{
+    const uint32_t gen = state.slots[0].generation;
+    const uint32_t run = mo_course()->run_id;
+    char url[160];
+    snprintf(url, sizeof(url), "http://127.0.0.1:18181/api/action?boot=%016" PRIx64
+             "&slot=0&gen=%" PRIu32 "&run=%" PRIu32 "&action=1", state.boot, gen, run);
+    expect_reply(open_post(url, ""), 200, "{\"ok\":true}");
+    assert(mo_course()->phase == MO_RUNNING && mo_course()->slot == 0);
+    ESP_ERROR_CHECK(mo_sample(state.boot, 0, gen, ++state.now, 2137, 4830));
+    assert(mo_course()->count == 1 && mo_course()->temp_centi[0] == 2137);
+    snprintf(url, sizeof(url), "http://127.0.0.1:18181/api/action?boot=%016" PRIx64
+             "&slot=0&gen=%" PRIu32 "&run=%" PRIu32 "&action=4", state.boot, gen, run + 1);
+    expect_reply(open_post(url, ""), 200, "{\"ok\":true}");
+    assert(mo_course()->phase == MO_STOPPED);
+}
+
+static void check_late_answer(bool hold_sensor)
+{
+    current = &temperature;
+    mutation = hold_sensor ? NONE : HOLD_FINAL;
+    atomic_store(&hold_next_snapshot, hold_sensor);
+    esp_http_client_handle_t first = open_post(ASK_URL, temperature.question);
+    assert(xSemaphoreTake(old_work_held, pdMS_TO_TICKS(10000)) == pdTRUE);
+    expect_reply(open_post(ASK_URL, distance.question), 429, NULL);
+    check_local_lesson();
+    expect_reply(first, 504, "云端问答超时，请重试。本地课程仍可使用。");
+
+    mutation = NONE;
+    current = &distance;
+    esp_http_client_handle_t next = open_post(ASK_URL, distance.question);
+    /* Admit the new question before the old model reply or synchronous tool
+     * returns. Cancellation cannot interrupt a tool already reading a sensor. */
+    vTaskDelay(pdMS_TO_TICKS(350));
+    xSemaphoreGive(release_old_work);
+    expect_reply(next, 200, distance.answer);
+    check_http_question(&temperature);
+}
+
+static void check_question_recovery(void)
+{
+    mo_init(state.boot);
+    assert(mo_set_tip(0, MO_THERMOMETER, state.now) == MO_OK);
+    assert(mo_sample(state.boot, 0, mo_slot(0)->generation, state.now, 2137, 4830) == MO_OK);
+    state.slots[0] = *mo_slot(0);
+    state.slots[2].distance_mm = 300;
+    state.slots[2].sampled_ms = state.now;
+    mutation = NONE;
+
+    atomic_store(&upstream_online, false);
+    expect_reply(open_post(ASK_URL, temperature.question), 503, NULL);
+    check_local_lesson();
+    atomic_store(&upstream_online, true);
+    check_http_question(&distance);
+
+    current = &temperature;
+    mutation = DROP_CONNECTION;
+    expect_reply(open_post(ASK_URL, temperature.question), 502, NULL);
+    mutation = NONE;
+    check_http_question(&distance);
+
+    old_work_held = xSemaphoreCreateBinary();
+    release_old_work = xSemaphoreCreateBinary();
+    assert(old_work_held && release_old_work);
+    check_late_answer(false);
+    check_late_answer(true);
+    vSemaphoreDelete(old_work_held);
+    vSemaphoreDelete(release_old_work);
+    puts("MOBAN_AGENT_RECOVERY_PASS");
+}
+
 void app_main(void)
 {
     ESP_ERROR_CHECK(esp_netif_init());
@@ -190,14 +298,16 @@ void app_main(void)
     cfg.server_port = 18181;
     cfg.stack_size = 6144;
     httpd_handle_t server;
-    const httpd_uri_t route = {.uri="/v1/chat/completions", .method=HTTP_POST, .handler=model_reply};
     ESP_ERROR_CHECK(httpd_start(&server, &cfg));
-    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &route));
-    const httpd_uri_t get_state = {.uri="/api/state", .method=HTTP_GET, .handler=web_send_state};
-    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &get_state));
-    const httpd_uri_t ask = {.uri="/api/ask", .method=HTTP_POST, .handler=agent_web_ask};
-    ESP_ERROR_CHECK(httpd_register_uri_handler(server, &ask));
-    ESP_ERROR_CHECK(agent_init("http://127.0.0.1:18181/v1", "fixture", "fixture"));
+    ESP_ERROR_CHECK(web_register_routes(server));
+    /* A slow model must not block the device's own HTTP server. */
+    cfg.server_port = 18182;
+    cfg.ctrl_port++;
+    httpd_handle_t model_server;
+    const httpd_uri_t route = {.uri="/v1/chat/completions", .method=HTTP_POST, .handler=model_reply};
+    ESP_ERROR_CHECK(httpd_start(&model_server, &cfg));
+    ESP_ERROR_CHECK(httpd_register_uri_handler(model_server, &route));
+    ESP_ERROR_CHECK(agent_init("http://127.0.0.1:18182/v1", "fixture", "fixture"));
     state.boot = 17;
     check_read("read_temperature", "{\"slot\":0}", "bus_offline", false);
     check_read("read_distance", "{\"slot\":2}", "bus_offline", false);
@@ -268,6 +378,7 @@ void app_main(void)
     ESP_ERROR_CHECK(agent_ask(current->question, &answer));
     assert(answer && !strcmp(answer, current->answer) && state.slots[2].distance_mm == 420);
     free(answer);
+    check_question_recovery();
     puts("MOBAN_AGENT_LOOP_PASS");
     fflush(stdout);
 }

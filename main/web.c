@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include "esp_http_server.h"
+#include "web.h"
 #include "runtime.h"
 #include "web_state.h"
 #include "esp_netif.h"
@@ -57,7 +57,7 @@ static esp_err_t course_action(httpd_req_t *req)
     return httpd_resp_sendstr(req,body);
 }
 
-esp_err_t web_start(void)
+esp_err_t web_register_routes(httpd_handle_t server)
 {
     const httpd_uri_t routes[] = {
         {.uri="/", .method=HTTP_GET, .handler=index_page},
@@ -67,6 +67,15 @@ esp_err_t web_start(void)
         {.uri="/api/resume", .method=HTTP_POST, .handler=course_action, .user_ctx=(void*)MO_RESUME_COURSE},
         {.uri="/api/action", .method=HTTP_POST, .handler=course_action}
     };
+    for (size_t i=0; i<sizeof(routes)/sizeof(routes[0]); ++i) {
+        esp_err_t err=httpd_register_uri_handler(server,&routes[i]);
+        if (err!=ESP_OK) return err;
+    }
+    return ESP_OK;
+}
+
+esp_err_t web_start(void)
+{
     httpd_config_t cfg=HTTPD_DEFAULT_CONFIG();
     static struct ifreq ap_interface;
     esp_netif_t *ap = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
@@ -78,9 +87,7 @@ esp_err_t web_start(void)
     httpd_handle_t server;
     esp_err_t e=httpd_start(&server,&cfg);
     if(e!=ESP_OK) return e;
-    for(size_t i=0;i<sizeof(routes)/sizeof(routes[0]);i++){
-        e=httpd_register_uri_handler(server,&routes[i]);
-        if(e!=ESP_OK){httpd_stop(server);return e;}
-    }
-    return ESP_OK;
+    e=web_register_routes(server);
+    if(e!=ESP_OK) httpd_stop(server);
+    return e;
 }
