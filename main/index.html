@@ -23,7 +23,7 @@ button{background:#235c4c;color:white}button:disabled{opacity:.45}#samples{overf
 <button id="askbutton">提问</button></form><p id="answer" role="status" data-boot-message></p></section></main>
 <script>
 const el=id=>document.getElementById(id);
-const links={offline:'节点离线',empty:'未插配件',pending:'识别中',unsupported:'当前课程不支持此配件',foreign_binding:'节点会话不匹配，请复位该槽',bad_frame:'帧校验或身份错误',link_fault:'支路或节点通信故障',channel_fault:'此通道选通失败',bus_unavailable:'等待身体总线恢复',invalid_sample:'样本无效',unchanged:'等待新样本',sample:'已采样'};
+const links={offline:'节点离线',empty:'未插配件',pending:'识别中',unsupported:'当前课程不支持此配件',foreign_binding:'节点会话不匹配，请复位此槽位的四肢单片机',power_cycling:'正在给此槽位重新上电',bad_frame:'帧校验或身份错误',link_fault:'支路或节点通信故障',channel_fault:'此通道选通失败',bus_unavailable:'等待身体总线恢复',invalid_sample:'样本无效',unchanged:'等待新样本',sample:'已采样'};
 const phases={idle:'待开始',running:'采样中',waiting:'采样已暂停，等待确认模块',done:'已完成',stopped:'已停止'};
 const reasons=['成功','槽位无效','设备已重启','配件已更换','槽位为空','没有新鲜读数','课程已改变','当前步骤无法执行','超出范围','配件类型与课程不匹配'];
 let state=null,online=false,pendingAction=null,pendingQuestion=null;

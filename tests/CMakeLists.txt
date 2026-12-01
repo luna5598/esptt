@@ -45,3 +45,8 @@ add_executable(test_limb_scan test_limb_scan.c ../main/limb_scan.c)
 target_include_directories(test_limb_scan PRIVATE ../main ../components/moban_core/include
     ../components/limb_reader/include ../components/limb_protocol/include)
 add_test(NAME limb_mux_isolation COMMAND test_limb_scan)
+add_executable(test_limb_restarts test_limb_restarts.c ../main/limb_scan.c ../main/slot_observation.c
+    ../components/limb_reader/limb_reader.c)
+target_link_libraries(test_limb_restarts PRIVATE moban_course_core moban_limb)
+target_include_directories(test_limb_restarts PRIVATE ../main ../components/limb_reader/include)
+add_test(NAME independent_limb_restarts COMMAND test_limb_restarts)
