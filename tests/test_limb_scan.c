@@ -48,7 +48,7 @@ static bool poll(void *ctx, unsigned slot, limb_reader *reader, limb_poll_result
 
 static enum scan_event step(fixture *f, unsigned slot, uint64_t now, limb_poll_result *out)
 {
-    const limb_scan_io io = {f, select_slot, recover, poll};
+    const limb_scan_io io = {.ctx=f, .select=select_slot, .recover=recover, .poll=poll};
     return limb_scan_slot(&f->scan, &io, slot, now, out);
 }
 

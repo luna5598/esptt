@@ -16,11 +16,9 @@
 static i2c_master_dev_handle_t mux, node;
 static i2c_master_bus_handle_t bus;
 static limb_scan scan;
-static uint64_t power_wait_ms[MO_SLOT_COUNT];
 static const int enable_pin[MO_SLOT_COUNT] = {
     CONFIG_MOBAN_SLOT_0_EN, CONFIG_MOBAN_SLOT_1_EN, CONFIG_MOBAN_SLOT_2_EN, CONFIG_MOBAN_SLOT_3_EN
 };
-static bool powered_off[MO_SLOT_COUNT];
 #ifdef CONFIG_MOBAN_SLOT_EN_LOW
 #define SLOT_POWER_ON 0
 #else
@@ -81,29 +79,25 @@ static bool poll_node(void *ctx, unsigned slot, limb_reader *reader, limb_poll_r
     return ok;
 }
 
+static bool set_slot_power(void *ctx, unsigned slot, bool on)
+{
+    (void)ctx;
+    return enable_pin[slot] >= 0 &&
+           gpio_set_level(enable_pin[slot], on ? SLOT_POWER_ON : !SLOT_POWER_ON) == ESP_OK;
+}
+
 static void poll_task(void *arg)
 {
     (void)arg;
-    const limb_scan_io io = {.select=select_slot, .recover=recover_mux, .poll=poll_node};
+    const limb_scan_io io = {.select=select_slot, .recover=recover_mux, .poll=poll_node,
+                             .set_power=set_slot_power};
     for (;;) {
         for (unsigned i=0; i<MO_SLOT_COUNT; ++i) {
             uint64_t now = (uint64_t)esp_timer_get_time()/1000;
-            if (now < power_wait_ms[i]) continue;
-            if (powered_off[i]) {
-                if (gpio_set_level(enable_pin[i], SLOT_POWER_ON) == ESP_OK) powered_off[i] = false;
-                power_wait_ms[i] = now + 150;
-                continue;
-            }
             limb_poll_result result;
             enum scan_event event = limb_scan_slot(&scan, &io, i, now, &result);
             if (event == SCAN_BUS_DOWN) device_bus_fault();
             if (event != SCAN_OBSERVED) continue;
-            if (result.result == LIMB_FOREIGN_BINDING && enable_pin[i] >= 0 &&
-                gpio_set_level(enable_pin[i], !SLOT_POWER_ON) == ESP_OK) {
-                powered_off[i] = true;
-                power_wait_ms[i] = scan.slot_retry_ms[i];
-                scan.readers[i] = (limb_reader){0};
-            }
             device_observe(i, &result);
         }
         vTaskDelay(pdMS_TO_TICKS(50));
@@ -146,8 +140,7 @@ esp_err_t limb_bus_start(void)
         if (err != ESP_OK) goto cleanup;
         err = gpio_set_direction(enable_pin[i], GPIO_MODE_OUTPUT);
         if (err != ESP_OK) goto cleanup;
-        powered_off[i] = true;
-        power_wait_ms[i] = (uint64_t)esp_timer_get_time()/1000 + 100;
+        limb_scan_powered_off(&scan, i, (uint64_t)esp_timer_get_time()/1000 + 100);
     }
     session = esp_random();
     if (xTaskCreate(poll_task, "limb_bus", 4096, NULL, 5, NULL) == pdPASS) return ESP_OK;

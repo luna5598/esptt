@@ -1,6 +1,14 @@
 #include "limb_scan.h"
 
-enum { RETRY_MS = 500, FOREIGN_RETRY_MS = 1000 };
+enum { RETRY_MS = 500, FOREIGN_RETRY_MS = 1000, POWER_UP_MS = 150 };
+
+void limb_scan_powered_off(limb_scan *s, unsigned slot, uint64_t restore_at_ms)
+{
+    if (slot >= MO_SLOT_COUNT) return;
+    s->powered_off[slot] = true;
+    s->slot_retry_ms[slot] = restore_at_ms;
+    s->readers[slot] = (limb_reader){0};
+}
 
 static enum scan_event bus_down(limb_scan *s, uint64_t now)
 {
@@ -17,6 +25,11 @@ enum scan_event limb_scan_slot(limb_scan *s, const limb_scan_io *io, unsigned sl
                                uint64_t now, limb_poll_result *out)
 {
     if (slot >= MO_SLOT_COUNT || now < s->slot_retry_ms[slot]) return SCAN_SKIP;
+    if (s->powered_off[slot]) {
+        if (io->set_power && io->set_power(io->ctx, slot, true)) s->powered_off[slot] = false;
+        s->slot_retry_ms[slot] = now + POWER_UP_MS;
+        return SCAN_SKIP;
+    }
     if (s->bus_retry_ms) {
         if (now < s->bus_retry_ms) return SCAN_SKIP;
         if (!io->recover(io->ctx)) return bus_down(s, now);
@@ -42,6 +55,10 @@ enum scan_event limb_scan_slot(limb_scan *s, const limb_scan_io *io, unsigned sl
     } else if (out->result == LIMB_FOREIGN_BINDING) {
         if (!io->recover(io->ctx)) return bus_down(s, now);
         s->slot_retry_ms[slot] = now + FOREIGN_RETRY_MS;
+        if (io->set_power && io->set_power(io->ctx, slot, false)) {
+            limb_scan_powered_off(s, slot, s->slot_retry_ms[slot]);
+            out->result = LIMB_POWER_CYCLING;
+        }
     }
     if (out->result == LIMB_LINK_FAULT || out->result == LIMB_BAD_FRAME ||
         out->result == LIMB_FOREIGN_BINDING)

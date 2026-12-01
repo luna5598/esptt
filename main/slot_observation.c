@@ -1,7 +1,7 @@
 #include "slot_observation.h"
 
 static const char *const link_names[] = {"offline","empty","pending","unsupported",
-    "foreign_binding","bad_frame","link_fault","invalid_sample","unchanged","sample","channel_fault","bus_unavailable"};
+    "foreign_binding","bad_frame","link_fault","invalid_sample","unchanged","sample","channel_fault","bus_unavailable","power_cycling"};
 
 const char *mo_link_name(enum limb_result result)
 {
