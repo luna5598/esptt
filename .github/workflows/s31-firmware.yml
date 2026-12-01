@@ -19,6 +19,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Generate Mandarin replay corpus and verify scoring
+        if: matrix.profile == 'pcm-probe'
+        shell: bash
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends espeak-ng
+          python3 tests/test_voice_replay.py -v
+          python3 tools/make_voice_replay.py "$GITHUB_WORKSPACE/build-replay"
       - name: Build target firmware
         shell: bash
         env:
@@ -32,9 +40,8 @@ jobs:
               idf.py -C profiles/voice -B "$GITHUB_WORKSPACE/build-ci" \
                 -D "SDKCONFIG_DEFAULTS=$GITHUB_WORKSPACE/profiles/voice/sdkconfig.defaults;$GITHUB_WORKSPACE/tests/s31_wired.defaults" build ;;
             pcm-probe)
-              printf '\0\0' > "$RUNNER_TEMP/silence.pcm"
               idf.py -C profiles/voice -B "$GITHUB_WORKSPACE/build-ci" \
-                -D MOBAN_VOICE_PROBE=ON -D MOBAN_VOICE_PCM="$RUNNER_TEMP/silence.pcm" build ;;
+                -D MOBAN_VOICE_PROBE=ON -D MOBAN_VOICE_SUITE="$GITHUB_WORKSPACE/build-replay" build merge-bin ;;
           esac
       - name: Check both OTA slots and packed speech models
         if: matrix.profile != 'classroom'
@@ -46,3 +53,16 @@ jobs:
           args=()
           if [[ "$PROFILE" == voice ]]; then args+=(--wired); fi
           python3 tools/check_voice_budget.py build-ci "${args[@]}"
+      - name: Assemble board replay kit
+        if: matrix.profile == 'pcm-probe'
+        shell: bash
+        run: |
+          mkdir replay-kit
+          cp -r build-replay/audio build-replay/manifest.json tools/score_voice_replay.py replay-kit/
+          cp build-ci/merged-binary.bin replay-kit/s31-replay.bin
+      - uses: actions/upload-artifact@v7
+        if: matrix.profile == 'pcm-probe'
+        with:
+          name: s31-voice-replay
+          path: replay-kit/
+          if-no-files-found: error
