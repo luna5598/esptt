@@ -10,6 +10,7 @@
 #include "esp_wifi.h"
 #include "nvs_flash.h"
 #include "runtime.h"
+#include "web.h"
 #include "agent_network.h"
 
 #if !CONFIG_IDF_TARGET_ESP32S31
@@ -17,7 +18,7 @@
 #endif
 
 esp_err_t limb_bus_start(void);
-esp_err_t web_start(void);
+
 #if CONFIG_MOBAN_OFFLINE_VOICE
 void device_voice_start(void);
 #endif

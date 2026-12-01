@@ -19,10 +19,15 @@ static void respond(void *arg)
     agent_query *query = arg;
     char *answer = NULL;
     esp_err_t err = agent_ask(query->question, &answer);
+    /* The next caller may start once the model work is complete. */
+    atomic_flag_clear(&pending);
     httpd_resp_set_type(query->request, "text/plain; charset=utf-8");
     httpd_resp_set_hdr(query->request, "Cache-Control", "no-store");
     if (err == ESP_OK) {
         httpd_resp_sendstr(query->request, answer);
+    } else if (err == ESP_ERR_TIMEOUT) {
+        httpd_resp_set_status(query->request, "504 Gateway Timeout");
+        httpd_resp_sendstr(query->request, "云端问答超时，请重试。本地课程仍可使用。");
     } else {
         httpd_resp_set_status(query->request, "502 Bad Gateway");
         httpd_resp_sendstr(query->request, "本次未获得经工具核对的传感器回答。");
@@ -30,7 +35,6 @@ static void respond(void *arg)
     free(answer);
     httpd_req_async_handler_complete(query->request);
     free(query);
-    atomic_flag_clear(&pending);
     vTaskDelete(NULL);
 }
 

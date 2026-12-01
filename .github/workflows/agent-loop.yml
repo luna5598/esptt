@@ -4,6 +4,7 @@ on:
     paths:
       - 'main/agent*'
       - 'main/runtime*'
+      - 'main/web.*'
       - 'main/web_state.*'
       - 'main/device_state.*'
       - 'main/slot_observation.*'
@@ -45,5 +46,6 @@ jobs:
             sleep 1
           done
           tail -80 "$log"
+          grep -q 'MOBAN_AGENT_RECOVERY_PASS' "$log"
           grep -q 'MOBAN_AGENT_LOOP_PASS' "$log"
           python3 tests/state_contract.py "$log"

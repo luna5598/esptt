@@ -3,6 +3,11 @@
 #include "claw_core.h"
 #include "freertos/semphr.h"
 #include "agent_sensors.h"
+#include "esp_timer.h"
+
+#ifndef MOBAN_AGENT_ANSWER_TIMEOUT_MS
+#define MOBAN_AGENT_ANSWER_TIMEOUT_MS 75000
+#endif
 
 static claw_core_handle_t core;
 static SemaphoreHandle_t question_lock;
@@ -50,14 +55,22 @@ esp_err_t agent_ask(const char *question, char **answer)
     *answer = NULL;
     if (!core) return ESP_ERR_INVALID_STATE;
     if (!xSemaphoreTake(question_lock, 0)) return ESP_ERR_NOT_FINISHED;
+    const int64_t deadline = esp_timer_get_time() / 1000 + MOBAN_AGENT_ANSWER_TIMEOUT_MS;
     if (cancelled_id) {
         claw_core_response_t discarded = {0};
-        if (claw_core_receive_for(core, cancelled_id, &discarded, 100) != ESP_OK) {
+        /* A caller arriving during cancellation may wait for the previous
+         * worker, but draining and answering share this caller's deadline. */
+        esp_err_t drain = claw_core_receive_for(core, cancelled_id, &discarded, MOBAN_AGENT_ANSWER_TIMEOUT_MS);
+        if (drain != ESP_OK) {
             xSemaphoreGive(question_lock);
-            return ESP_ERR_NOT_FINISHED;
+            return drain;
         }
         claw_core_response_free(&discarded);
         cancelled_id = 0;
+    }
+    if (esp_timer_get_time() / 1000 >= deadline) {
+        xSemaphoreGive(question_lock);
+        return ESP_ERR_TIMEOUT;
     }
     if (++next_id == 0) ++next_id;
     agent_begin_observations(next_id);
@@ -68,7 +81,9 @@ esp_err_t agent_ask(const char *question, char **answer)
     esp_err_t err = claw_core_start_run(core, &request, 0);
     if (err == ESP_OK) {
         /* Keep late responses out of subsequent callers' single-entry queue. */
-        err = claw_core_receive_for(core, next_id, &response, 75000);
+        int64_t remaining = deadline - esp_timer_get_time() / 1000;
+        err = remaining > 0 ? claw_core_receive_for(core, next_id, &response, (uint32_t)remaining)
+                            : ESP_ERR_TIMEOUT;
         if (err == ESP_ERR_TIMEOUT) {
             claw_core_cancel_request(core, next_id);
             cancelled_id = next_id;
