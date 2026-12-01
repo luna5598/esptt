@@ -65,6 +65,7 @@ typedef struct {
 static void suite_event(void *context, voice_event event, int id)
 {
     replay_fixture *fixture = context;
+    ++fixture->event_count;
     fixture->now = (uint64_t)esp_timer_get_time() / 1000u;
     if (event == VOICE_WAKE) {
         replay_wake(fixture);
@@ -92,7 +93,7 @@ static esp_err_t run_suite(void)
         esp_err_t err = run_pcm(start + c->offset, c->length, suite_event, &fixture);
         if (err != ESP_OK) return err;
         const mo_course_view *course = mo_course();
-        ESP_LOGI("probe", "MO_REPLAY end %u %u %u", (unsigned)course->phase,
+        ESP_LOGI("probe", "MO_REPLAY end %u %u %u %u", fixture.event_count, (unsigned)course->phase,
                  (unsigned)course->slot, (unsigned)course->run_id);
     }
     ESP_LOGI("probe", "MO_REPLAY complete");

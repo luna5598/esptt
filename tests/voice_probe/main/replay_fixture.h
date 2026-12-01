@@ -6,6 +6,7 @@ enum replay_initial { REPLAY_IDLE, REPLAY_WAITING, REPLAY_RUNNING };
 typedef struct {
     mo_voice_session session;
     uint64_t now;
+    unsigned event_count;
 } replay_fixture;
 
 bool replay_init(replay_fixture *fixture, enum replay_initial initial);

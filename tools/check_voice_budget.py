@@ -1,5 +1,6 @@
 """Verify the S31 voice flash layout against the actual ESP-IDF flash manifest."""
 import argparse
+import hashlib
 import json
 import struct
 import subprocess
@@ -63,7 +64,7 @@ def linked_symbols(build, wired):
     check(required <= symbols, f"missing from linked firmware: {sorted(required - symbols)}")
 
 
-def report(build, wired):
+def report(build, wired, replay):
     linked_symbols(build, wired)
     manifest = json.loads((build / "flasher_args.json").read_text())
     check(manifest["flash_settings"]["flash_size"] == "16MB", "expected a 16 MiB flash build")
@@ -86,6 +87,15 @@ def report(build, wired):
     app_size = app.stat().st_size
     check(0 < app_size <= min(app_capacity, layout["ota_1"][1]), "application exceeds an OTA slot")
     check(len(model) <= model_capacity, "models exceed partition")
+    if replay is not None:
+        app_bytes = app.read_bytes()
+        digest = hashlib.sha256((replay / "manifest.json").read_bytes()).hexdigest().encode()
+        pcm = (replay / "suite.pcm").read_bytes()
+        check(pcm and pcm in app_bytes and digest in app_bytes, "replay corpus missing from application")
+        merged = (build / "merged-binary.bin").read_bytes()
+        for offset, path in files.items():
+            payload = path.read_bytes()
+            check(merged[offset:offset + len(payload)] == payload, f"merged image mismatch at {offset:#x}")
     tail = flash_size - max(offset + size for offset, size, *_ in layout.values())
     print(f"app={app_size} bytes, ota_0_free={app_capacity-app_size}, ota_1_free={layout['ota_1'][1]-app_size}")
     print(f"models={len(model)} bytes ({', '.join(sorted(names))}), model_free={model_capacity-len(model)}")
@@ -96,5 +106,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path)
     parser.add_argument("--wired", action="store_true", help="also require microphone and limb I/O")
+    parser.add_argument("--replay", type=Path, help="verify the corpus and its merged flash image")
     args = parser.parse_args()
-    report(args.build, args.wired)
+    report(args.build, args.wired, args.replay)

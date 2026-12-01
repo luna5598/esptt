@@ -32,8 +32,10 @@ def read_capture(lines, manifest_bytes):
             events.append(tuple(fields))
         elif events is not None and fields[0] == "command" and len(fields) == 4:
             events.append(("command", *(int(x) for x in fields[1:])))
-        elif events is not None and fields[0] == "end" and len(fields) == 4:
-            results.append((events, tuple(map(int, fields[1:]))))
+        elif events is not None and fields[0] == "end" and len(fields) == 5:
+            if int(fields[1]) != len(events):
+                raise ValueError("serial capture lost or duplicated a recognition event")
+            results.append((events, tuple(map(int, fields[2:]))))
             events = None
         elif fields == ["complete"] and events is None and len(results) == len(cases):
             complete = True

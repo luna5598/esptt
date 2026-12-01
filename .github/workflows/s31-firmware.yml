@@ -52,6 +52,7 @@ jobs:
           . "$IDF_PATH/export.sh"
           args=()
           if [[ "$PROFILE" == voice ]]; then args+=(--wired); fi
+          if [[ "$PROFILE" == pcm-probe ]]; then args+=(--replay build-replay); fi
           python3 tools/check_voice_budget.py build-ci "${args[@]}"
       - name: Assemble board replay kit
         if: matrix.profile == 'pcm-probe'

@@ -40,12 +40,13 @@ class ReplayTests(unittest.TestCase):
         case = asdict(CASES[0])
         manifest = json.dumps({"cases": [case]}).encode()
         records = ["begin " + hashlib.sha256(manifest).hexdigest(), "case temperature", "wake",
-                   "command 1 1 0", "end 1 0 1", "complete"]
+                   "command 1 1 0", "end 2 1 0 1", "complete"]
         def read(items):
             return read_capture(["\x1b[32mI (10) probe: MO_REPLAY " + item + "\x1b[0m" for item in items],
                                 manifest)
         self.assertEqual(read(records), [("temperature", [])])
-        for bad in (records[:-1], records[1:], records + records, [records[0], *records[2:]],
+        for bad in (records[:-1], records[1:], records + records, records[:2] + records[3:],
+                    [records[0], *records[2:]],
                     ["begin other", *records[1:]], [records[0], "case distance", *records[2:]]):
             with self.assertRaises(ValueError):
                 read(bad)
