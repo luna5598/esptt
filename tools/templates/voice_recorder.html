@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MO伴 · 语音采样</title>
+<style>
+:root{font:16px/1.55 "Source Sans 3","Microsoft YaHei",sans-serif;color:#193c35;background:#f3f6f1;color-scheme:light}
+*{box-sizing:border-box}body{margin:0}main{max-width:43rem;margin:6vh auto;padding:1.25rem}h1{margin:0 0 1.4rem}
+.row{display:flex;gap:.8rem;flex-wrap:wrap}label{display:grid;gap:.3rem;flex:1 1 14rem;font-weight:600}
+input,select,button,a{font:inherit}input,select{padding:.5rem;background:white;border:1px solid #849c91;border-radius:.4rem;width:100%}
+section{background:#fff;border:1px solid #cbdacf;border-radius:.7rem;padding:1.3rem;margin:1.3rem 0}
+h2{font-size:1.35rem;margin:0}p{margin:.5rem 0 0}
+button,a{display:inline-block;border:1px solid #668879;background:white;color:#1e4936;border-radius:.45rem;padding:.55rem .9rem;text-decoration:none;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}#start,#save{background:#225d45;color:white}output{display:block;margin:1rem 0}
+audio{display:block;width:100%;margin:.8rem 0}[hidden]{display:none!important}
+</style>
+<main><h1>MO伴语音采样</h1>
+<div class="row"><label>测试场景<select id="scenario"></select></label>
+<label>样本编号（可选）<input id="take" placeholder="例如 s01-near" maxlength="32"></label></div>
+<section><h2 id="prompt"></h2><p id="hint"></p></section>
+<div class="row"><button id="start">开始录音</button><button id="stop" disabled>停止录音</button>
+<button id="choose">导入音频</button><input id="file" type="file" accept="audio/*,.wav" hidden></div>
+<output id="status" aria-live="polite">录音与转换均在本机完成。</output>
+<div id="preview" hidden><audio id="player" controls></audio><a id="save" download>保存 WAV</a></div>
+</main>
+<script type="text/plain" id="processor">
+class Capture extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.samples = new Float32Array(4096);
+    this.used = 0;
+    this.done = false;
+    this.port.onmessage = () => {
+      this.done = true;
+      this.flush();
+      this.port.postMessage(null);
+    };
+  }
+  flush() {
+    if (this.used) {
+      const chunk = this.samples.slice(0, this.used);
+      this.port.postMessage(chunk, [chunk.buffer]);
+      this.used = 0;
+    }
+  }
+  process(inputs) {
+    if (this.done) return false;
+    const mono = inputs[0][0];
+    if (mono) for (const value of mono) {
+      this.samples[this.used++] = value;
+      if (this.used === this.samples.length) this.flush();
+    }
+    return true;
+  }
+}
+registerProcessor("mono-capture", Capture);
+</script>
+<script>
+"use strict";
+const catalog = /* RECORDING_SCENARIOS */ null;
+const el = id => document.getElementById(id);
+const rate = 16000, maxSamples = 4 * 1024 * 1024 / 2;
+let session = null, previewURL = null;
+const current = () => catalog.cases[el("scenario").selectedIndex];
+
+function title(c) {
+  if (!c.phrase) return c.noise ? "风扇或教室背景声" : "安静环境";
+  return (c.wake ? catalog.wake + "　" : "") + c.phrase + (c.noise ? "（有背景声）" : "");
+}
+for (const c of catalog.cases) el("scenario").add(new Option(title(c), c.name));
+function updatePrompt() {
+  const c = current();
+  el("prompt").textContent = title(c);
+  el("hint").textContent = c.wake ? "说完唤醒词，等约 " + c.gap/1000 + " 秒，再说短句。" :
+    c.phrase ? "直接说短句，省略唤醒词。" : "录约 3 秒，全程无人说话。";
+}
+function sampleFilename() {
+  const take = el("take").value.trim();
+  if (take && !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(take)) throw Error("样本编号请用小写字母、数字、短横线或下划线，以字母或数字开头。");
+  return current().name + (take ? "__" + take : "") + ".wav";
+}
+function busy(on, recording=false) {
+  for (const id of ["start","choose","scenario","take"]) el(id).disabled = on;
+  el("stop").disabled = !recording;
+}
+function clearPreview() {
+  el("preview").hidden = true;
+  el("player").removeAttribute("src");
+  el("player").load();
+  el("save").removeAttribute("href");
+  if (previewURL) URL.revokeObjectURL(previewURL);
+  previewURL = null;
+}
+function show(chunks, n) {
+  if (!n || n > maxSamples) throw Error("音频为空或超过单槽 PCM 容量。");
+  const data = new DataView(new ArrayBuffer(44 + n*2));
+  const tag = (i, s) => { for (const ch of s) data.setUint8(i++, ch.charCodeAt(0)); };
+  tag(0,"RIFF"); data.setUint32(4,36+n*2,true); tag(8,"WAVE"); tag(12,"fmt ");
+  data.setUint32(16,16,true); data.setUint16(20,1,true); data.setUint16(22,1,true);
+  data.setUint32(24,rate,true); data.setUint32(28,2*rate,true); data.setUint16(32,2,true);
+  data.setUint16(34,16,true); tag(36,"data"); data.setUint32(40,2*n,true);
+  let peak = 0, full = 0, pos = 44;
+  for (const chunk of chunks) for (const value of chunk) {
+    const v = Math.max(-32768, Math.min(32767, Math.round(value*32768)));
+    peak = Math.max(peak, Math.abs(v));
+    if (v === -32768 || v === 32767) full++;
+    data.setInt16(pos, v, true); pos += 2;
+  }
+  const c = current();
+  if (!peak && (c.wake || c.noise || c.phrase)) throw Error("此场景录到的是静音，请检查输入。");
+  if (c.name === "expired_window" && n <= 5*rate) throw Error("超时场景需要覆盖 5 秒指令窗口。");
+  el("save").download = sampleFilename();
+  previewURL = URL.createObjectURL(new Blob([data.buffer], {type:"audio/wav"}));
+  el("player").src = el("save").href = previewURL;
+  el("preview").hidden = false;
+  const level = peak ? (20*Math.log10(peak/32768)).toFixed(1) + " dBFS" : "静音";
+  el("status").textContent = (n/rate).toFixed(2) + " 秒 · 峰值 " + level +
+    (full ? " · 有满幅采样，请试听有无失真" : "") + (c.phrase && peak < 580 ? " · 人声电平偏低" : "");
+}
+function failure(e) { el("status").textContent = "未能准备样本。" + (e.message || e); }
+function release() {
+  if (!session) return;
+  const s = session;
+  session = null;
+  clearTimeout(s.timer);
+  if (s.stream) s.stream.getTracks().forEach(t => t.stop());
+  if (s.ctx) s.ctx.close().catch(() => {});
+}
+function stop() {
+  if (!session || el("stop").disabled) return;
+  busy(true);
+  session.node.port.postMessage("finish");
+}
+el("start").onclick = async () => {
+  clearPreview();
+  busy(true);
+  const s = session = {};
+  try {
+    sampleFilename();
+    if (!navigator.mediaDevices) throw Error("请用本机 Edge 或 Chrome 打开页面，或导入音频。");
+    el("status").textContent = "正在请求麦克风权限…";
+    s.ctx = new AudioContext({sampleRate:rate});
+    await s.ctx.resume();
+    const stream = await navigator.mediaDevices.getUserMedia({audio:{
+      channelCount:1, echoCancellation:false, noiseSuppression:false, autoGainControl:false
+    }});
+    if (session !== s) { stream.getTracks().forEach(track => track.stop()); return; }
+    s.stream = stream;
+    const moduleURL = "data:text/javascript;charset=utf-8," + encodeURIComponent(el("processor").textContent);
+    await s.ctx.audioWorklet.addModule(moduleURL);
+    const chunks = [];
+    let count = 0;
+    s.node = new AudioWorkletNode(s.ctx, "mono-capture", {channelCount:1, channelCountMode:"explicit"});
+    s.node.port.onmessage = ({data}) => {
+      if (session !== s) return;
+      if (data !== null) {
+        chunks.push(data); count += data.length;
+        if (count >= maxSamples - 8192) stop();
+        return;
+      }
+      release();
+      try { show(chunks, count); } catch (err) { failure(err); }
+      busy(false);
+    };
+    s.node.onprocessorerror = () => { release(); busy(false); failure("采集已中断，请重录。"); };
+    s.stream.getAudioTracks()[0].onended = stop;
+    s.ctx.createMediaStreamSource(s.stream).connect(s.node).connect(s.ctx.destination);
+    el("status").textContent = "录音中，说完后点击停止。";
+    busy(true, true);
+    s.timer = setTimeout(stop, (maxSamples/rate-1)*1000);
+  } catch (err) { release(); busy(false); failure(err); }
+};
+el("stop").onclick = stop;
+el("choose").onclick = () => el("file").click();
+el("file").onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  clearPreview(); busy(true);
+  try {
+    const ctx = new OfflineAudioContext(1,1,rate);
+    const audio = await ctx.decodeAudioData(await file.arrayBuffer());
+    if (audio.length > maxSamples) throw Error("音频过长，请先截取本场景。");
+    const mono = new Float32Array(audio.length);
+    for (let ch=0; ch<audio.numberOfChannels; ch++) {
+      const input = audio.getChannelData(ch);
+      for (let i=0; i<mono.length; i++) mono[i] += input[i]/audio.numberOfChannels;
+    }
+    show([mono], mono.length);
+  } catch (err) { failure(err); } finally { e.target.value = ""; busy(false); }
+};
+el("scenario").onchange = () => { clearPreview(); updatePrompt(); el("status").textContent = ""; };
+el("take").oninput = () => {
+  if (!previewURL) return;
+  try { el("save").download = sampleFilename(); el("save").href = previewURL; }
+  catch (err) { el("save").removeAttribute("href"); failure(err); }
+};
+window.addEventListener("pagehide", release);
+updatePrompt();
+</script>
+</html>
