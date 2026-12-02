@@ -127,6 +127,11 @@ function release() {
 }
 function stop() {
   if (!session || el("stop").disabled) return;
+  if (!session.node) {
+    release(); busy(false);
+    el("status").textContent = "已取消录音。";
+    return;
+  }
   busy(true);
   session.node.port.postMessage("finish");
 }
@@ -138,15 +143,19 @@ el("start").onclick = async () => {
     sampleFilename();
     if (!navigator.mediaDevices) throw Error("请用本机 Edge 或 Chrome 打开页面，或导入音频。");
     el("status").textContent = "正在请求麦克风权限…";
-    s.ctx = new AudioContext({sampleRate:rate});
-    await s.ctx.resume();
+    busy(true, true);
     const stream = await navigator.mediaDevices.getUserMedia({audio:{
       channelCount:1, echoCancellation:false, noiseSuppression:false, autoGainControl:false
     }});
     if (session !== s) { stream.getTracks().forEach(track => track.stop()); return; }
     s.stream = stream;
+    el("status").textContent = "正在启动本地音频处理…";
+    s.ctx = new AudioContext({sampleRate:rate, sinkId:{type:"none"}});
+    await s.ctx.resume();
+    if (session !== s) return;
     const moduleURL = "data:text/javascript;charset=utf-8," + encodeURIComponent(el("processor").textContent);
     await s.ctx.audioWorklet.addModule(moduleURL);
+    if (session !== s) return;
     const chunks = [];
     let count = 0;
     s.node = new AudioWorkletNode(s.ctx, "mono-capture", {channelCount:1, channelCountMode:"explicit"});
@@ -167,7 +176,7 @@ el("start").onclick = async () => {
     el("status").textContent = "录音中，说完后点击停止。";
     busy(true, true);
     s.timer = setTimeout(stop, (maxSamples/rate-1)*1000);
-  } catch (err) { release(); busy(false); failure(err); }
+  } catch (err) { if (session === s) { release(); busy(false); failure(err); } }
 };
 el("stop").onclick = stop;
 el("choose").onclick = () => el("file").click();

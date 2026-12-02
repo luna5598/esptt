@@ -28,7 +28,7 @@ def run(kit, work):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(args=args, executable_path=executable,
                                      channel=None if executable else "msedge")
-        page = browser.new_page()
+        page = browser.new_page(permissions=["microphone"])
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto((kit / "record.html").resolve().as_uri())
@@ -55,9 +55,10 @@ def run(kit, work):
         expect(page.locator("#preview")).to_be_hidden()
         page.locator("#start").click()
         try:
-            expect(page.locator("#stop")).to_be_enabled()
+            expect(page.locator("#status")).to_contain_text("录音中", timeout=20000)
         except AssertionError:
-            print("Recorder status:", page.locator("#status").inner_text(), errors)
+            print("Recorder status:", page.locator("#status").inner_text(), errors,
+                  page.evaluate("() => ({audio: session?.ctx?.state, tracks: session?.stream?.getTracks().length})"))
             raise
         page.wait_for_timeout(1400)  # capture the virtual microphone through the actual audio graph
         page.locator("#stop").click()
