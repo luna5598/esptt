@@ -5,10 +5,12 @@ import sys
 from pathlib import Path
 
 
-def check(state, *, agent_enabled, range_recovery=None):
+def check(state, *, agent_enabled, microphone, range_recovery=None):
     assert re.fullmatch(r"[0-9a-f]{16}", state["boot"])
     assert state["bus_ready"] is True and state["bus_fault"] is False
     assert state["agent_enabled"] is agent_enabled
+    assert state["startup"] == {"limb_bus": {"stage": "ready", "error": 0},
+                                "microphone": {"stage": microphone, "error": 0}}
     slots = state["slots"]
     assert [s["name"] for s in slots] == ["左手", "右手", "左脚", "右脚"]
     for slot in slots:
@@ -37,6 +39,6 @@ if __name__ == "__main__":
     log = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
     rows = re.findall(r"MOBAN_STATE_JSON (\{[^\r\n]+\})", log)
     assert len(rows) == 1, "Missing or repeated firmware HTTP snapshot"
-    check(json.loads(rows[0]), agent_enabled=True, range_recovery={
+    check(json.loads(rows[0]), agent_enabled=True, microphone="disabled", range_recovery={
         "cause": "bus_unavailable", "complete": True, "elapsed_ms": 982, "after_reply_ms": 80,
     })

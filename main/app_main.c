@@ -17,7 +17,7 @@
 #error Select esp32s31 as the target.
 #endif
 
-esp_err_t limb_bus_start(void);
+mo_driver_diagnostic limb_bus_start(void);
 
 #if CONFIG_MOBAN_OFFLINE_VOICE
 void device_voice_start(void);
@@ -56,8 +56,9 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_netif_get_ip_info(ap, &ip));
     printf("Classroom Wi-Fi: %s  Password: %s  URL: http://" IPSTR "/\n",
            (char *)cfg.ap.ssid, (char *)cfg.ap.password, IP2STR(&ip.ip));
-    esp_err_t bus = limb_bus_start();
-    if (bus != ESP_OK) ESP_LOGE("board", "Limb bus unavailable: %s", esp_err_to_name(bus));
+    mo_driver_diagnostic bus = limb_bus_start();
+    device_bus_report(bus);
+    if (bus.error) ESP_LOGE("board", "Limb bus unavailable: %s", esp_err_to_name(bus.error));
     esp_err_t agent = agent_network_start();
     if (agent != ESP_OK && agent != ESP_ERR_NVS_NOT_FOUND)
         ESP_LOGW("agent", "Online questions unavailable: %s", esp_err_to_name(agent));

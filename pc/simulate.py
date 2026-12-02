@@ -21,9 +21,13 @@ UINT32_MAX = (1 << 32) - 1
 class Bench:
     def __init__(self, library_path=None):
         self.core = load(library_path)
-        self.boot = secrets.randbits(64) or 1
-        if not self.core.bench_init(self.boot):
-            raise RuntimeError("Invalid bench ADC profile")
+        self.restart("normal")
+
+    def restart(self, profile):
+        boot = secrets.randbits(64) or 1
+        if not self.core.bench_boot_profile(boot, profile.encode("ascii")):
+            raise ValueError("Invalid bench startup profile")
+        self.boot = boot
         self.started = time.monotonic_ns()
         self.slot_count = len(self.snapshot()["slots"])
         self.tick()
@@ -52,6 +56,14 @@ class Bench:
             return value
 
         boot = number("boot", r"[0-9a-fA-F]{16}", (1 << 64) - 1, 16)
+        if path == "/sim/reboot":
+            if boot != self.boot:
+                return 2
+            profiles = query.get("profile", [])
+            if len(profiles) != 1 or not re.fullmatch(r"[a-z-]+", profiles[0]):
+                raise ValueError("Invalid bench startup profile")
+            self.restart(profiles[0])
+            return 0
         if path == "/sim/bus":
             if boot != self.boot:
                 return 2
@@ -132,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         req = urlsplit(self.path)
         if req.path not in ("/api/start", "/api/resume", "/api/action", "/sim/presence", "/sim/fault",
-                            "/sim/distance", "/sim/branch", "/sim/bus", "/sim/button", "/sim/voice"):
+                            "/sim/distance", "/sim/branch", "/sim/bus", "/sim/reboot", "/sim/button", "/sim/voice"):
             return self.send_error(404)
         host = self.headers.get("Host")
         if (self.headers.get("X-MOBan-UI") != "1" or

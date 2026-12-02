@@ -7,8 +7,9 @@ static const char *const slot_names[] = {"左手","右手","左脚","右脚"};
 static const char *const phases[] = {"idle","running","waiting","done","stopped"};
 
 void device_state_capture(device_snapshot *out, uint64_t boot, uint64_t now,
-                          const limb_observations *obs)
+                          const limb_observations *obs, const mo_board_diagnostics *startup)
 {
+    out->startup = *startup;
     out->boot = boot;
     out->now = now;
     out->bus_ready = obs->bus_ready;
@@ -36,11 +37,30 @@ static void format_recovery(const slot_recovery *r, uint64_t now, char *out, siz
              mo_link_name(r->cause), r->complete ? "true" : "false", end - r->detected_ms, reply);
 }
 
+static const char *stage_name(enum mo_driver_stage stage)
+{
+    static const char *const names[] = {
+        [MO_HW_DISABLED]="disabled", [MO_HW_UNCONFIGURED]="unconfigured", [MO_HW_STARTING]="starting",
+        [MO_HW_READY]="ready", [MO_HW_SIMULATED]="simulated", [MO_HW_PINS]="pins", [MO_HW_RESET]="reset",
+        [MO_HW_I2C]="i2c", [MO_HW_MUX]="mux", [MO_HW_NODE]="node", [MO_HW_POWER]="power",
+        [MO_HW_TASK]="task", [MO_HW_MEMORY]="memory", [MO_HW_I2S]="i2s", [MO_HW_MODEL]="model",
+        [MO_HW_READ]="read", [MO_HW_FEED]="feed"
+    };
+    return (unsigned)stage < sizeof(names)/sizeof(names[0]) ? names[stage] : "unknown";
+}
+
 bool device_state_write(const device_snapshot *s, bool agent_enabled, state_write_fn write, void *ctx)
 {
     char part[384];
-    snprintf(part,sizeof(part),"{\"boot\":\"%016" PRIx64 "\",\"bus_ready\":%s,\"bus_fault\":%s,\"agent_enabled\":%s,\"slots\":[",
+    snprintf(part,sizeof(part),"{\"boot\":\"%016" PRIx64 "\",\"bus_ready\":%s,\"bus_fault\":%s,\"agent_enabled\":%s,",
              s->boot,s->bus_ready?"true":"false",s->bus_fault?"true":"false",agent_enabled?"true":"false");
+    if (!write(ctx, part)) return false;
+    const mo_board_diagnostics *d = &s->startup;
+    snprintf(part, sizeof(part),
+             "\"startup\":{\"limb_bus\":{\"stage\":\"%s\",\"error\":%d},"
+             "\"microphone\":{\"stage\":\"%s\",\"error\":%d}},\"slots\":[",
+             stage_name(d->limb_bus.stage), d->limb_bus.error,
+             stage_name(d->microphone.stage), d->microphone.error);
     if (!write(ctx, part)) return false;
     for (unsigned i=0;i<MO_SLOT_COUNT;i++) {
         const mo_slot_view *v=&s->slots[i];

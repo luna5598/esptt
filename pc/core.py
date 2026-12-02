@@ -38,6 +38,7 @@ def build_library():
 def load(library_path=None):
     library = c.CDLL(build_library() if library_path is None else str(library_path))
     signatures = {
+        "bench_boot_profile": ([B, c.c_char_p], c.c_bool),
         "bench_init": ([B], c.c_bool), "bench_contact": ([U, c.c_bool], None),
         "bench_attach": ([U, c.c_bool], None), "bench_distance": ([U, U], None),
         "bench_fault": ([U, U], None),

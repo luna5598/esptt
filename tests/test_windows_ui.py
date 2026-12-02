@@ -42,6 +42,24 @@ class WindowsLabUI(LabServer):
             self.assertFalse(errors, errors)
             browser.close()
 
+    def test_startup_diagnostics(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(channel="msedge")
+            page = browser.new_page()
+            page.goto(self.base)
+            bus, mic = page.locator("#diag-bus"), page.locator("#diag-mic")
+            reboot = page.locator("#bench-reboot")
+            for profile, field, text in (("bus-disabled", bus, "未启用"), ("bus-pins", bus, "0x102"),
+                                         ("bus-init", bus, "I²C"), ("mic-read", mic, "0x107")):
+                page.locator("#boot-profile").select_option(profile)
+                reboot.click()
+                expect(field).to_contain_text(text)
+            expect(bus).to_contain_text("正在轮询槽位")
+            expect(page.locator("#slots .row").first).to_contain_text("°C")
+            browser.close()
+
     def test_open_page_survives_device_restart(self):
         from playwright.sync_api import expect, sync_playwright
 

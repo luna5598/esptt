@@ -38,7 +38,7 @@ jobs:
             classroom) idf.py -B "$GITHUB_WORKSPACE/build-ci" build ;;
             voice)
               idf.py -C profiles/voice -B "$GITHUB_WORKSPACE/build-ci" \
-                -D "SDKCONFIG_DEFAULTS=$GITHUB_WORKSPACE/profiles/voice/sdkconfig.defaults;$GITHUB_WORKSPACE/tests/s31_wired.defaults" build ;;
+                -D MOBAN_CHECK_BOARD_WIRING=ON -D "SDKCONFIG_DEFAULTS=$GITHUB_WORKSPACE/profiles/voice/sdkconfig.defaults;$GITHUB_WORKSPACE/tests/s31_wired.defaults" build ;;
             pcm-probe)
               idf.py -C profiles/voice -B "$GITHUB_WORKSPACE/build-ci" \
                 -D MOBAN_VOICE_PROBE=ON -D MOBAN_VOICE_SUITE="$GITHUB_WORKSPACE/build-replay" build merge-bin ;;
@@ -54,6 +54,19 @@ jobs:
           if [[ "$PROFILE" == voice ]]; then args+=(--wired); fi
           if [[ "$PROFILE" == pcm-probe ]]; then args+=(--replay build-replay); fi
           python3 tools/check_voice_budget.py build-ci "${args[@]}"
+      - name: Reject conflicting board pins during configuration
+        if: matrix.profile == 'voice'
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          cfg="$RUNNER_TEMP/conflicting-pins.config"
+          sed 's/^CONFIG_MOBAN_VOICE_DIN=.*/CONFIG_MOBAN_VOICE_DIN=8/' profiles/voice/sdkconfig > "$cfg"
+          if idf.py -C profiles/voice -B "$GITHUB_WORKSPACE/build-ci" -D MOBAN_CHECK_BOARD_WIRING=ON \
+              -D SDKCONFIG="$cfg" reconfigure > "$RUNNER_TEMP/wiring.log" 2>&1; then
+            echo "Conflicting SDA and microphone DIN accepted"
+            exit 1
+          fi
+          grep -F "GPIO 8 assigned to both SDA and VOICE_DIN" "$RUNNER_TEMP/wiring.log"
       - name: Assemble board replay kit
         if: matrix.profile == 'pcm-probe'
         shell: bash
