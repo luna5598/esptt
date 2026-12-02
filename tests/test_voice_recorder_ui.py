@@ -58,7 +58,7 @@ def run(kit, work):
             expect(page.locator("#status")).to_contain_text("录音中", timeout=20000)
         except AssertionError:
             print("Recorder status:", page.locator("#status").inner_text(), errors,
-                  page.evaluate("() => ({audio: session?.ctx?.state, tracks: session?.stream?.getTracks().length})"))
+                  page.evaluate("() => ({recorder: session?.recorder?.state, tracks: session?.stream?.getTracks().length})"))
             raise
         page.wait_for_timeout(1400)  # capture the virtual microphone through the actual audio graph
         page.locator("#stop").click()
