@@ -67,3 +67,15 @@ jobs:
           name: s31-voice-replay
           path: replay-kit/
           if-no-files-found: error
+      - name: Rebuild and verify a replacement recording batch
+        if: matrix.profile == 'pcm-probe'
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          mkdir replacement-takes
+          cp build-replay/audio/distance.wav replacement-takes/distance__fixture.wav
+          python3 tools/make_voice_replay.py replacement.zip --recordings replacement-takes
+          python3 -m zipfile -e replacement.zip replacement-suite
+          idf.py -C profiles/voice -B "$GITHUB_WORKSPACE/build-ci" \
+            -D MOBAN_VOICE_SUITE="$GITHUB_WORKSPACE/replacement-suite" build merge-bin
+          python3 tools/check_voice_budget.py build-ci --replay replacement-suite

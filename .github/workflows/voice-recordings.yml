@@ -1,0 +1,43 @@
+name: Offline voice recorder
+on:
+  pull_request:
+    paths:
+      - 'tools/*voice*.py'
+      - 'tools/templates/voice_recorder.html'
+      - 'tests/test_voice_record*.py'
+      - '.github/workflows/voice-recordings.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  recorder:
+    name: Record, import and pack in Windows Edge
+    runs-on: windows-2022
+    timeout-minutes: 12
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python tests/test_voice_recordings.py -v
+      - name: Assemble offline sampling kit
+        run: |
+          New-Item -ItemType Directory -Path kit/templates -Force
+          Copy-Item tools/make_voice_replay.py,tools/voice_recordings.py,tools/score_voice_replay.py kit
+          Copy-Item tools/templates/voice_recorder.html kit/templates
+          python -B kit/make_voice_replay.py kit/record.html --recorder
+      - run: python -m pip install playwright==1.55.0
+      - name: Record from a virtual microphone and convert imported stereo audio
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python tests/test_voice_recorder_ui.py kit "${{ runner.temp }}/录音回放"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: MOBan-Voice-Recorder
+          path: kit/
+          if-no-files-found: error
