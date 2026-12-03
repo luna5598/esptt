@@ -309,6 +309,7 @@ void app_main(void)
     ESP_ERROR_CHECK(httpd_register_uri_handler(model_server, &route));
     ESP_ERROR_CHECK(agent_init("http://127.0.0.1:18182/v1", "fixture", "fixture"));
     state.boot = 17;
+    state.startup.limb_bus = (mo_driver_diagnostic){MO_HW_READY, 0};
     check_read("read_temperature", "{\"slot\":0}", "bus_offline", false);
     check_read("read_distance", "{\"slot\":2}", "bus_offline", false);
     check_read("read_temperature", "{\"slot\":0.5}", NULL, false);

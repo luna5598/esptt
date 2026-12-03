@@ -5,3 +5,7 @@ idf_component_register(SRCS "app_main.c" "voice_input.c" "runtime.c" "device_sta
                   esp_event esp_netif nvs_flash esp_http_server esp_driver_gpio esp_driver_i2c
     EMBED_TXTFILES "index.html")
 idf_component_optional_requires(PRIVATE moban_voice)
+if(MOBAN_CHECK_BOARD_WIRING)
+    include("${CMAKE_CURRENT_LIST_DIR}/../cmake/board_wiring.cmake")
+    moban_check_board_wiring(${COMPONENT_LIB})
+endif()

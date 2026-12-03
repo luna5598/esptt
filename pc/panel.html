@@ -12,24 +12,32 @@
 <option>继续记录</option><option>开始测温</option></select></label> <button id="say">执行口令</button></p>
 <p><label>模拟实体按键 <select id="key"><option value="1">开始</option><option value="2">继续</option>
 <option value="3">停止</option></select></label> <button id="press">按下</button></p>
+<p><label>模拟启动条件 <select id="boot-profile"><option value="normal">正常启动</option>
+<option value="bus-disabled">未启用四肢总线</option><option value="bus-unwired">未配置总线引脚</option>
+<option value="bus-pins">总线引脚冲突</option><option value="bus-init">I²C 初始化失败</option>
+<option value="mic-unwired">未配置麦克风引脚</option><option value="mic-model">语音模型加载失败</option>
+<option value="mic-read">麦克风读取超时</option></select></label>
+<button id="bench-reboot">按此条件重启模拟设备</button></p>
 <p id="bench-status" role="status" data-boot-message></p></section>
 <script>
 document.addEventListener('DOMContentLoaded',()=>{
   async function update(path, params){
     if(!state||!online)return;
     const slot=Number(el('target').value);
-    const targetArgs=path==='bus'?{}:{slot,gen:state.slots[slot].generation};
+    const wholeDevice=path==='bus'||path==='reboot';
+    const targetArgs=wholeDevice?{}:{slot,gen:state.slots[slot].generation};
     const boot=state.boot;
     const q=new URLSearchParams({boot,...targetArgs,...params});
     try{
       const r=await fetch('/sim/'+path+'?'+q,{method:'POST',headers:{'X-MOBan-UI':'1'}});
       const body=await r.json();
       if(state.boot!==boot)return;
-      const target=path==='bus'?'身体总线':state.slots[slot].name;
+      const target=path==='reboot'?'模拟设备':path==='bus'?'身体总线':state.slots[slot].name;
       el('bench-status').textContent=r.ok?'已应用到'+target:(reasons[body.error]||'输入无效');
     }catch{if(state.boot===boot)el('bench-status').textContent='模拟台连接中断';}
     await refresh();
   }
+  el('bench-reboot').onclick=()=>update('reboot',{profile:el('boot-profile').value});
   el('attach').onclick=()=>update('presence',{present:1});
   el('attach-range').onclick=()=>update('presence',{present:1,tip:2});
   el('set-mm').onclick=()=>update('distance',{mm:el('mm').value});

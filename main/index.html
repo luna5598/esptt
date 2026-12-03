@@ -10,6 +10,9 @@ small,#network{color:#4e655a}button,select{font:inherit;border:1px solid #76998a
 button{background:#235c4c;color:white}button:disabled{opacity:.45}#samples{overflow-wrap:anywhere}progress{accent-color:#28674f;width:100%}
 </style>
 <main><h1>MO伴传感器课</h1><p id="network" role="status">正在连接设备</p>
+<section id="board-diag" hidden><h2>启动诊断</h2>
+<div class="row"><b>四肢总线</b><span id="diag-bus"></span></div>
+<div class="row"><b>麦克风</b><span id="diag-mic"></span></div></section>
 <section><h2>四肢槽位</h2><div id="slots"></div>
 <details id="recovery" hidden><summary>通信恢复用时</summary>
 <p>总用时从检测到通信故障算到收到首个有效新样本，包含线路持续故障的时间。</p>
@@ -33,16 +36,45 @@ let refreshId=0;
   const label=document.createElement('b'),value=document.createElement('small');label.textContent=name;
   row.append(label,value);el('slots').append(row);
 });
+const startupSteps={pins:'引脚无效或重复占用',reset:'复位 I²C 开关',i2c:'建立 I²C 主总线',
+  mux:'注册 I²C 开关',node:'注册四肢节点地址',power:'设置槽位供电',task:'创建采集任务',
+  memory:'分配音频缓冲',i2s:'配置或启用 I²S',model:'加载语音模型',read:'读取麦克风数据',feed:'处理音频帧'};
+function startupText(info, bus){
+  if(info.error){
+    const code=info.error<0?String(info.error):'0x'+info.error.toString(16).toUpperCase();
+    return (startupSteps[info.stage]||info.stage)+' · 失败（'+code+'）';
+  }
+  switch(info.stage){
+    case 'disabled':return '此固件未启用';
+    case 'unconfigured':return '尚未配置引脚';
+    case 'simulated':return '电脑模拟口令输入';
+    case 'starting':return '启动中';
+    case 'ready':
+      if(!bus)return '已收到并处理音频帧';
+      if(state.bus_fault)return '驱动已启动，身体总线通信故障，正在重试';
+      return state.bus_ready?'驱动已启动，正在轮询槽位':'驱动已启动，等待首次轮询';
+    default:return '状态未知';
+  }
+}
 function render(){
   if(!state)return;
   el('agent').hidden=!state.agent_enabled;
   el('askbutton').disabled=!online||pendingQuestion!==null;
-  const {course:c,slots}=state;
+  const {course:c,slots,startup}=state;
+  el('board-diag').hidden=!startup||!online;
+  if(startup&&online){
+    el('diag-bus').textContent=startupText(startup.limb_bus,true);
+    el('diag-mic').textContent=startupText(startup.microphone,false);
+  }
   slots.forEach((s,i)=>{
     const freshValue=s.tip===2 ? s.distance_mm+' mm'
       : (s.temp_centi/100).toFixed(2)+' °C　'+(s.humidity_centi/100).toFixed(1)+' %RH';
     const stale=s.present&&(s.temp_centi!==null||s.distance_mm!==null);
-    el('slots').children[i].lastChild.textContent=s.fresh ? (online?freshValue:'上次读数　'+freshValue) : stale?'读数已过期':links[s.status];
+    let value=links[s.status];
+    if(startup&&startup.limb_bus.stage!=='ready')value='总线未启动，尚未检查';
+    if(stale)value='读数已过期';
+    if(s.fresh)value=online?freshValue:'上次读数　'+freshValue;
+    el('slots').children[i].lastChild.textContent=value;
   });
   const rows=[];
   for(const slot of slots){
@@ -88,7 +120,7 @@ async function refresh(){
       document.querySelectorAll('[data-boot-message]').forEach(node=>node.textContent='');
     }
     state=next;online=true;
-    el('network').textContent=state.bus_fault?'身体侧四肢总线故障，正在重试':state.bus_ready?'设备已连接':'设备已连接，四肢总线尚未就绪';
+    el('network').textContent=state.bus_fault?'身体侧四肢总线故障，正在重试':state.startup||state.bus_ready?'设备已连接':'设备已连接，四肢总线尚未就绪';
   }catch{
     if(id!==refreshId)return;
     online=false;el('network').textContent='设备连接中断';

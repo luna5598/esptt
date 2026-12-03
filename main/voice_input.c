@@ -29,10 +29,16 @@ static void on_voice(void *ctx, voice_event event, int command_id)
     }
 }
 
+static void report_microphone(mo_driver_diagnostic status)
+{
+    device_mic_report(status);
+    if (status.error) ESP_LOGE("voice", "Microphone unavailable: %s", esp_err_to_name(status.error));
+    else if (status.stage == MO_HW_UNCONFIGURED) ESP_LOGI("voice", "Microphone GPIOs are not configured");
+}
+
 void device_voice_start(void)
 {
-    esp_err_t err = mic_input_start(on_voice, &wake);
-    if (err == ESP_ERR_NOT_FOUND) ESP_LOGI("voice", "Microphone GPIOs are not configured");
-    else if (err != ESP_OK) ESP_LOGE("voice", "Microphone unavailable: %s", esp_err_to_name(err));
+    mo_driver_diagnostic status = mic_input_start_monitored(on_voice, &wake, report_microphone);
+    if (status.stage != MO_HW_STARTING) report_microphone(status);
 }
 #endif

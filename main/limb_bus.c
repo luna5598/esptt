@@ -27,13 +27,15 @@ static const int enable_pin[MO_SLOT_COUNT] = {
 static uint32_t session;
 static const int reset_pin = CONFIG_MOBAN_MUX_RESET;
 
-static bool isolate(void)
+static esp_err_t isolate(void)
 {
-    if (gpio_set_level(reset_pin, 0) != ESP_OK) return false;
+    esp_err_t err = gpio_set_level(reset_pin, 0);
+    if (err != ESP_OK) return err;
     esp_rom_delay_us(10);
-    if (gpio_set_level(reset_pin, 1) != ESP_OK) return false;
+    err = gpio_set_level(reset_pin, 1);
+    if (err != ESP_OK) return err;
     esp_rom_delay_us(10);
-    return true;
+    return ESP_OK;
 }
 
 static bool read_node(void *ctx, uint8_t reg, uint8_t *data, size_t n)
@@ -61,7 +63,7 @@ static bool recover_mux(void *ctx)
 {
     (void)ctx;
     uint8_t mask;
-    if (!isolate() || i2c_master_bus_reset(bus) != ESP_OK) return false;
+    if (isolate() != ESP_OK || i2c_master_bus_reset(bus) != ESP_OK) return false;
     if (i2c_master_receive(mux, &mask, 1, 12) != ESP_OK || (mask & 0x0f)) return false;
     /* Verify the upstream write path too, without connecting a branch. */
     uint8_t off = 0;
@@ -109,31 +111,39 @@ static bool valid_output(int pin)
     return pin >= 0 && pin < GPIO_NUM_MAX && GPIO_IS_VALID_OUTPUT_GPIO(pin);
 }
 
-esp_err_t limb_bus_start(void)
+mo_driver_diagnostic limb_bus_start(void)
 {
     int sda = CONFIG_MOBAN_SDA, scl = CONFIG_MOBAN_SCL;
+    if (sda == -1 && scl == -1 && reset_pin == -1) {
+        for (unsigned i = 0; i < MO_SLOT_COUNT; ++i)
+            if (enable_pin[i] != -1) return (mo_driver_diagnostic){MO_HW_PINS, ESP_ERR_INVALID_ARG};
+        return (mo_driver_diagnostic){MO_HW_UNCONFIGURED, 0};
+    }
     if (!valid_output(sda) || !valid_output(scl) || !valid_output(reset_pin) ||
-        sda == scl || sda == reset_pin || scl == reset_pin) return ESP_ERR_INVALID_ARG;
+        sda == scl || sda == reset_pin || scl == reset_pin) return (mo_driver_diagnostic){MO_HW_PINS, ESP_ERR_INVALID_ARG};
     for (unsigned i=0; i<MO_SLOT_COUNT; i++) {
         int pin = enable_pin[i];
         if (pin == -1) continue;
-        if (!valid_output(pin) || pin==sda || pin==scl || pin==reset_pin) return ESP_ERR_INVALID_ARG;
-        for (unsigned j=0;j<i;j++) if (enable_pin[j]==pin) return ESP_ERR_INVALID_ARG;
+        if (!valid_output(pin) || pin==sda || pin==scl || pin==reset_pin) return (mo_driver_diagnostic){MO_HW_PINS, ESP_ERR_INVALID_ARG};
+        for (unsigned j=0;j<i;j++) if (enable_pin[j]==pin) return (mo_driver_diagnostic){MO_HW_PINS, ESP_ERR_INVALID_ARG};
     }
     esp_err_t err = gpio_set_direction(reset_pin, GPIO_MODE_OUTPUT);
-    if (err != ESP_OK) return err;
-    if (!isolate()) return ESP_FAIL;
+    if (err == ESP_OK) err = isolate();
+    if (err != ESP_OK) return (mo_driver_diagnostic){MO_HW_RESET, err};
     i2c_master_bus_config_t cfg = {.i2c_port=-1, .sda_io_num=sda, .scl_io_num=scl,
         .clk_source=I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt=7};
     err = i2c_new_master_bus(&cfg, &bus);
-    if (err != ESP_OK) return err;
+    if (err != ESP_OK) return (mo_driver_diagnostic){MO_HW_I2C, err};
+    enum mo_driver_stage stage = MO_HW_MUX;
     i2c_device_config_t dev = {.dev_addr_length=I2C_ADDR_BIT_LEN_7,
         .device_address=CONFIG_MOBAN_MUX_ADDRESS, .scl_speed_hz=100000};
     err = i2c_master_bus_add_device(bus, &dev, &mux);
     if (err != ESP_OK) goto cleanup;
+    stage = MO_HW_NODE;
     dev.device_address = LIMB_ADDRESS;
     err = i2c_master_bus_add_device(bus, &dev, &node);
     if (err != ESP_OK) goto cleanup;
+    stage = MO_HW_POWER;
     for (unsigned i=0; i<MO_SLOT_COUNT; i++) {
         if (enable_pin[i] < 0) continue;
         err = gpio_set_level(enable_pin[i], !SLOT_POWER_ON);
@@ -143,7 +153,9 @@ esp_err_t limb_bus_start(void)
         limb_scan_powered_off(&scan, i, (uint64_t)esp_timer_get_time()/1000 + 100);
     }
     session = esp_random();
-    if (xTaskCreate(poll_task, "limb_bus", 4096, NULL, 5, NULL) == pdPASS) return ESP_OK;
+    if (xTaskCreate(poll_task, "limb_bus", 4096, NULL, 5, NULL) == pdPASS)
+        return (mo_driver_diagnostic){MO_HW_READY, 0};
+    stage = MO_HW_TASK;
     err = ESP_ERR_NO_MEM;
 cleanup:
     if (node) i2c_master_bus_rm_device(node);
@@ -151,12 +163,12 @@ cleanup:
     i2c_del_master_bus(bus);
     node = NULL;
     mux = NULL;
-    return err;
+    return (mo_driver_diagnostic){stage, err};
 }
 #else
-esp_err_t limb_bus_start(void)
+mo_driver_diagnostic limb_bus_start(void)
 {
     ESP_LOGI("limb_bus", "Wiring not configured; slots remain offline");
-    return ESP_OK;
+    return (mo_driver_diagnostic){MO_HW_DISABLED, 0};
 }
 #endif

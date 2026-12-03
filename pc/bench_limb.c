@@ -21,6 +21,7 @@ typedef struct {
 
 static bench_slot slots[MO_SLOT_COUNT];
 static limb_observations observations;
+static mo_board_diagnostics startup;
 static uint64_t bench_boot;
 static uint32_t session_counter;
 static limb_scan scan;
@@ -155,8 +156,27 @@ static bool poll_node(void *ctx, unsigned slot, limb_reader *reader, limb_poll_r
     return true;
 }
 
-bool bench_init(uint64_t boot)
+bool bench_boot_profile(uint64_t boot, const char *profile)
 {
+    /* Fault profiles use the corresponding ESP-IDF result codes. */
+    static const struct {
+        const char *name;
+        mo_board_diagnostics status;
+    } profiles[] = {
+        {"normal",       {{MO_HW_READY, 0},        {MO_HW_SIMULATED, 0}}},
+        {"bus-disabled", {{MO_HW_DISABLED, 0},     {MO_HW_SIMULATED, 0}}},
+        {"bus-unwired",  {{MO_HW_UNCONFIGURED, 0}, {MO_HW_SIMULATED, 0}}},
+        {"bus-pins",     {{MO_HW_PINS, 0x102},     {MO_HW_SIMULATED, 0}}},
+        {"bus-init",     {{MO_HW_I2C, 0x103},      {MO_HW_SIMULATED, 0}}},
+        {"mic-unwired",  {{MO_HW_READY, 0},        {MO_HW_UNCONFIGURED, 0}}},
+        {"mic-model",    {{MO_HW_READY, 0},        {MO_HW_MODEL, 0x105}}},
+        {"mic-read",     {{MO_HW_READY, 0},        {MO_HW_READ, 0x107}}}
+    };
+    size_t i;
+    for (i = 0; i < sizeof(profiles)/sizeof(profiles[0]); ++i)
+        if (!strcmp(profile, profiles[i].name)) break;
+    if (i == sizeof(profiles)/sizeof(profiles[0])) return false;
+    startup = profiles[i].status;
     memset(slots, 0, sizeof(slots));
     observations = (limb_observations){0};
     bench_boot = boot;
@@ -174,6 +194,11 @@ bool bench_init(uint64_t boot)
         s->distance_mm = 300;
     }
     return true;
+}
+
+bool bench_init(uint64_t boot)
+{
+    return bench_boot_profile(boot, "normal");
 }
 
 void bench_contact(unsigned slot, bool present)
@@ -216,6 +241,7 @@ void bench_upstream_lines(unsigned mask)
 
 void bench_tick(unsigned slot, uint64_t now, int temp, int humidity)
 {
+    if (startup.limb_bus.stage != MO_HW_READY) return;
     bench_slot *s = &slots[slot];
     s->clock = (uint32_t)now;
     s->temperature = temp;
@@ -235,6 +261,6 @@ void bench_tick(unsigned slot, uint64_t now, int temp, int humidity)
 bool bench_snapshot_json(uint64_t now, state_write_fn write, void *ctx)
 {
     device_snapshot state;
-    device_state_capture(&state, bench_boot, now, &observations);
+    device_state_capture(&state, bench_boot, now, &observations, &startup);
     return device_state_write(&state, false, write, ctx);
 }

@@ -82,7 +82,30 @@ class TemperatureLab(LabServer):
     def test_state_contract(self):
         self.wait_slot(0, lambda s: s["fresh"])
         state = self.wait_slot(2, lambda s: s["fresh"])
-        check_state_contract(state, agent_enabled=False)
+        check_state_contract(state, agent_enabled=False, microphone="simulated")
+
+    def test_startup_diagnostics(self):
+        boot = self.state()["boot"]
+        for profile, device, stage, error in (
+            ("bus-disabled", "limb_bus", "disabled", 0), ("bus-unwired", "limb_bus", "unconfigured", 0),
+            ("bus-pins", "limb_bus", "pins", 0x102), ("bus-init", "limb_bus", "i2c", 0x103),
+            ("mic-unwired", "microphone", "unconfigured", 0), ("mic-model", "microphone", "model", 0x105),
+            ("mic-read", "microphone", "read", 0x107), ("normal", "limb_bus", "ready", 0),
+        ):
+            with self.subTest(profile=profile):
+                self.assertEqual(self.post("/sim/reboot", boot=boot, profile=profile)[0], 200)
+                state = self.state()
+                self.assertNotEqual(state["boot"], boot)
+                self.assertEqual(self.post("/sim/reboot", boot=boot, profile="normal")[0], 409)
+                boot = state["boot"]
+                self.assertEqual(state["startup"][device], {"stage": stage, "error": error})
+                if profile.startswith("bus-"):
+                    self.assertFalse(state["bus_fault"] or state["bus_ready"])
+                    self.assertFalse(any(s["fresh"] or s["present"] for s in state["slots"]))
+                else:
+                    self.wait_slot(0, lambda s: s["fresh"])
+        self.assertEqual(self.post("/sim/reboot", boot=boot, profile="unknown")[0], 400)
+        self.assertEqual(self.state()["boot"], boot)
 
     def test_distance_lesson_with_local_inputs(self):
         state = self.wait_slot(2, lambda s: s["fresh"])
